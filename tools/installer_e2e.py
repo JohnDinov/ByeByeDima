@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Silent install / verify / uninstall check of the ByeByeDima 2.0.0 Windows installer.
+"""Silent install / verify / uninstall check of the ByeByeDima Windows installer.
 
 Usage:  PYTHONPATH=ByeByeDima_PC/tests;ByeByeDima_PC/src;tools python tools/installer_e2e.py
 """
@@ -20,8 +20,9 @@ sys.path.insert(0, str(ROOT / "ByeByeDima_PC" / "tests"))
 sys.path.insert(0, str(ROOT / "ByeByeDima_PC" / "src"))
 
 import helpers  # noqa: E402
+from system32_cmd.version import APP_VERSION  # noqa: E402
 
-SETUP = ROOT / "dist" / "ByeByeDima_PC_Setup_2.0.0.exe"
+SETUP = ROOT / "dist" / f"ByeByeDima_PC_Setup_{APP_VERSION}.exe"
 REQUIRED = {"System32_cmd.exe", "System32_cmd_updater.exe", "System32_cmd_lock.exe"}
 
 
@@ -66,10 +67,10 @@ def main() -> int:
             pair = helpers.auto_pair(srv, "installer-e2e-01", "Installer Check")
             token = pair["token"]
             st, ping, _ = srv.ping()
-            assert st == 200 and ping["result"]["version"] == "2.0.0" and ping["result"]["api"] == 2
+            assert st == 200 and ping["result"]["version"] == APP_VERSION and ping["result"]["api"] == 2
             assert ping["result"]["auto_pair"] is True
             st, info, _ = srv.request("GET", "/api/v1/info", token=token)
-            assert st == 200 and info["result"]["pc_version"] == "2.0.0" and info["result"]["api_version"] == 2
+            assert st == 200 and info["result"]["pc_version"] == APP_VERSION and info["result"]["api_version"] == 2
             st, sched, _ = srv.request("POST", "/api/v1/lock/schedule", {"start_delay_sec": 600, "duration_sec": 60, "pin": "1234"}, token=token)
             assert st == 200 and sched["result"]["state"] == "scheduled", sched
             st, cancel, _ = srv.request("POST", "/api/v1/lock/cancel", {}, token=token)

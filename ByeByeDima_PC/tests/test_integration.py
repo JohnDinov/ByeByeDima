@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import helpers
+from system32_cmd.version import APP_VERSION
 from system32_cmd.win32 import native
 
 PYW = r"C:\Users\JONDI\AppData\Local\Programs\Python\Python312\pythonw.exe"
@@ -26,6 +27,10 @@ NO_OVERLAY = {"BYEBYEDIMA_NO_OVERLAY": "1"}
 
 def start_server(**extra_env) -> helpers.PcServer:
     env = dict(NO_OVERLAY)
+    # Release builds bake the real repository into embedded_keys.py; keep generic
+    # integration tests network-independent unless a test explicitly points the
+    # updater at a mock server.
+    env.setdefault("BYEBYEDIMA_UPDATE_REPO", "OWNER/ByeByeDima")
     env.update(extra_env)
     return helpers.PcServer(extra_env=env)
 
@@ -101,7 +106,7 @@ def test_auto_pair_protocol_no_dialog_and_auth():
         st, ping0, meta0 = srv.ping()
         assert st == 200 and ping0["result"]["api"] == 2 and ping0["result"]["auto_pair"] is True
         assert "proof" not in ping0["result"]
-        assert ping0["result"]["version"] == "2.0.0"
+        assert ping0["result"]["version"] == APP_VERSION
         nonce = "nonce-" + uuid.uuid4().hex[:12]
         st, ping, meta = srv.request("GET", f"/api/v1/ping?nonce={nonce}")
         r = ping["result"]
@@ -121,7 +126,7 @@ def test_auto_pair_protocol_no_dialog_and_auth():
 
         pair = helpers.auto_pair(srv, device_id="pixel-v2-0001", name="Pixel 9")
         token = pair["token"]
-        assert pair["raw"]["api"] == 2 and pair["raw"]["pc_version"] == "2.0.0"
+        assert pair["raw"]["api"] == 2 and pair["raw"]["pc_version"] == APP_VERSION
         assert pair["raw"]["tls_fp"] == meta["tls_fp"] == srv.runtime["tls_fp"]
         assert not helpers.wait_no_dialog(seconds=0.4)
 
@@ -144,7 +149,7 @@ def test_auto_pair_protocol_no_dialog_and_auth():
         assert srv.request("GET", "/api/v1/info")[0] == 401
         assert srv.request("GET", "/api/v1/info", token="wrong-token")[0] == 401
         st, info, _ = srv.request("GET", "/api/v1/info", token=token)
-        assert st == 200 and info["result"]["api_version"] == 2 and info["result"]["pc_version"] == "2.0.0"
+        assert st == 200 and info["result"]["api_version"] == 2 and info["result"]["pc_version"] == APP_VERSION
         assert info["result"]["pc_id"] == pair["pc_id"] and info["result"]["locked"] is False
         assert srv.request("GET", "/api/v1/apps", token=token)[0] == 200
     finally:
@@ -193,7 +198,7 @@ def test_udp_discovery_offer_v2():
         assert offer["app"] == "bye_bye_dima" and offer["type"] == "offer"
         assert offer["nonce"] == "nonce123" and offer["port"] == srv.port
         assert offer["tls_fp"] == srv.runtime["tls_fp"]
-        assert offer["version"] == "2.0.0"
+        assert offer["version"] == APP_VERSION
         if "auto_pair" in offer:
             assert offer["auto_pair"] is True
         # Broadcast to 255.255.255.255 should also reach the responder on this host.
@@ -555,6 +560,106 @@ def test_chat_messages_validation_idempotency_and_list():
         assert [m["text"] for m in data["result"]["messages"]] == ["Второе сообщение", "Третье сообщение"]
         st, data, _ = srv.request("GET", "/api/v1/chat/messages?limit=1", token=token)
         assert [m["id"] for m in data["result"]["messages"]] == [ids[-1]]
+    finally:
+        srv.stop()
+
+
+def test_chat_stickers_photos_settings_and_media_auth():
+    import base64
+    import http.client
+    import ssl
+
+    srv = start_server(BYEBYEDIMA_MESSAGE_TTL_SEC="9")
+    try:
+        token = helpers.auto_pair(srv, "device-chat-002")["token"]
+        # Settings reflect the test TTL and limits, and can be persisted on the PC.
+        st, data, _ = srv.request("GET", "/api/v1/chat/settings", token=token)
+        assert st == 200, data
+        settings = data["result"]
+        assert settings["ttl_sec"] == 9.0 and settings["ttl_min"] == 5.0 and settings["ttl_max"] == 86400.0
+        assert settings["text_scale_min"] == 0.6 and settings["text_scale_max"] == 1.8
+        assert set(settings["stickers"]) == {"moon", "zzz", "no_phone", "alarm", "heart", "star", "cloud", "lamp"}
+        st, data, _ = srv.request("POST", "/api/v1/chat/settings", {"ttl_sec": 45}, token=token)
+        assert st == 200 and data["result"]["ttl_sec"] == 45.0, data
+        st, data, _ = srv.request("GET", "/api/v1/lock/state", token=token)
+        assert data["result"]["message_ttl_sec"] == 45.0
+        for bad in ({"ttl_sec": 4}, {"ttl_sec": 86401}, {"ttl_sec": True}, {"ttl_sec": "abc"}, {}):
+            st, data, _ = srv.request("POST", "/api/v1/chat/settings", bad, token=token)
+            assert st == 400 and data["error"]["code"] in ("invalid_request", "invalid_ttl"), (bad, st, data)
+
+        # Sticker with caption and explicit per-message TTL/scale.
+        st, data, _ = srv.request(
+            "POST", "/api/v1/chat/messages",
+            {"kind": "sticker", "sticker": "moon", "text": " Спокойной ночи ", "ttl_sec": 15, "text_scale": 1.25},
+            token=token,
+        )
+        assert st == 200, data
+        sticker = data["result"]
+        assert sticker["kind"] == "sticker" and sticker["sticker"] == "moon" and sticker["text"] == "Спокойной ночи"
+        assert sticker["ttl_sec"] == 15.0 and sticker["text_scale"] == 1.25 and sticker["has_image"] is False
+        for bad in (
+            {"kind": "sticker"},
+            {"kind": "sticker", "sticker": "unknown"},
+            {"kind": "sticker", "sticker": "moon", "ttl_sec": 2},
+            {"kind": "sticker", "sticker": "moon", "text_scale": 2.0},
+            {"kind": "video", "text": "x"},
+            {"kind": "sticker", "sticker": "moon", "text": "x" * 601},
+        ):
+            st, data, _ = srv.request("POST", "/api/v1/chat/messages", bad, token=token)
+            assert st == 400, (bad, st, data)
+
+        # Photo: real PNG bytes, stored on disk and downloadable only with auth.
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        )
+        st, data, _ = srv.request(
+            "POST", "/api/v1/chat/messages",
+            {"kind": "photo", "image_base64": "data:image/png;base64," + base64.b64encode(png).decode(), "text": "Смотри"},
+            token=token,
+        )
+        assert st == 200, data
+        photo = data["result"]
+        assert photo["kind"] == "photo" and photo["has_image"] is True and photo["text"] == "Смотри"
+        assert photo["image_url"] == f"/api/v1/chat/media/{photo['id']}"
+        assert photo["ttl_sec"] == 45.0 and photo["text_scale"] == 1.0
+        assert len(list((srv.data_dir / "chat_media").iterdir())) == 1
+        for bad in (
+            {"kind": "photo"},
+            {"kind": "photo", "image_base64": "not-base64!!!"},
+            {"kind": "photo", "image_base64": base64.b64encode(b"<html>not an image</html>").decode()},
+        ):
+            st, data, _ = srv.request("POST", "/api/v1/chat/messages", bad, token=token)
+            assert st == 400 and data["error"]["code"] == "invalid_request", (st, data)
+
+        # Raw media download via TLS (helpers.request parses JSON only).
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+
+        def fetch_media(auth: str | None) -> tuple[int, str, bytes]:
+            conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=ctx, timeout=10)
+            headers = {"Authorization": f"Bearer {auth}"} if auth else {}
+            try:
+                conn.request("GET", photo["image_url"], headers=headers)
+                resp = conn.getresponse()
+                return resp.status, resp.getheader("Content-Type") or "", resp.read()
+            finally:
+                conn.close()
+
+        status, ctype, raw = fetch_media(token)
+        assert status == 200 and raw == png and ctype == "image/png", (status, ctype, len(raw))
+        assert fetch_media(None)[0] == 401
+        assert fetch_media("0" * 64)[0] == 401
+        st, data, _ = srv.request("GET", "/api/v1/chat/media/" + "0" * 32, token=token)
+        assert st == 404 and data["error"]["code"] == "not_found"
+        st, data, _ = srv.request("GET", "/api/v1/chat/media/not-an-id", token=token)
+        assert st == 404
+
+        # List exposes all new fields (old text-only clients ignore extras).
+        st, data, _ = srv.request("GET", "/api/v1/chat/messages?limit=50", token=token)
+        kinds = [(m["kind"], m["sticker"], m["has_image"]) for m in data["result"]["messages"]]
+        assert kinds == [("sticker", "moon", False), ("photo", None, True)]
+        assert data["result"]["ttl_sec"] == 45.0
     finally:
         srv.stop()
 

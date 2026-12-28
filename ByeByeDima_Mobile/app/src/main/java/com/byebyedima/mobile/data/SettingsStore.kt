@@ -88,6 +88,18 @@ class SettingsStore(context: Context) {
             .commit()
     }
 
+    // -- Chat preferences (local mirror; the PC stores the default TTL too) ---
+    val chatTtlSec: Double get() = prefs.getFloat(KEY_CHAT_TTL, 120f).toDouble().coerceIn(5.0, 86400.0)
+    val chatTextScale: Float get() = prefs.getFloat(KEY_CHAT_SCALE, 1f).coerceIn(0.6f, 1.8f)
+
+    fun setChatTtlSec(ttlSec: Double) {
+        prefs.edit().putFloat(KEY_CHAT_TTL, ttlSec.coerceIn(5.0, 86400.0).toFloat()).apply()
+    }
+
+    fun setChatTextScale(scale: Float) {
+        prefs.edit().putFloat(KEY_CHAT_SCALE, scale.coerceIn(0.6f, 1.8f)).apply()
+    }
+
     companion object {
         private const val PREFS = "bbd_settings"
         private const val KEY_DEVICE_ID = "device_id"
@@ -102,6 +114,8 @@ class SettingsStore(context: Context) {
         private const val KEY_SLEEP_END = "sleep_end_ms"
         private const val KEY_SLEEP_DURATION = "sleep_duration_sec"
         private const val KEY_SLEEP_PC = "sleep_pc_name"
+        private const val KEY_CHAT_TTL = "chat_ttl_sec"
+        private const val KEY_CHAT_SCALE = "chat_text_scale"
         const val DEFAULT_PORT = 47822
     }
 }

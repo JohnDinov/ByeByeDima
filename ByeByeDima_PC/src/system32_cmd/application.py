@@ -57,11 +57,25 @@ DEFAULT_UPDATE_REPO = getattr(_embedded_keys, "DEFAULT_UPDATE_REPO", "OWNER/ByeB
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{8,64}$")
 NONCE_RE = re.compile(r"^[A-Za-z0-9_.\-]{8,128}$")
 CHAT_MAX_LEN = 600
+CHAT_KINDS = ("text", "sticker", "photo")
+CHAT_STICKERS = ("moon", "zzz", "no_phone", "alarm", "heart", "star", "cloud", "lamp")
+CHAT_TTL_MIN = 5.0
+CHAT_TTL_MAX = 86400.0
+CHAT_SCALE_MIN = 0.6
+CHAT_SCALE_MAX = 1.8
+CHAT_IMAGE_MAX_BYTES = 2_400_000
+CHAT_IMAGE_B64_MAX = 3_400_000
+CHAT_MEDIA_MAGIC = (
+    (b"\xff\xd8\xff", ".jpg", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", ".png", "image/png"),
+    (b"RIFF", ".webp", "image/webp"),
+)
 
 
 class Application:
     def __init__(self, config: Config, test_mode: Optional[bool] = None):
         self.config = config
+        self.data_dir = Path(config.data_dir)
         self.test_mode = config.test_mode if test_mode is None else test_mode
         self.log = get_logger("app")
         self.db = Database(config.data_path)
@@ -410,44 +424,188 @@ class Application:
         return self.lock_manager.cancel("cancelled_by_phone")
 
     # ------------------------------------------------------------------
-    # Chat
+    # Chat (text, stickers, photos, per-message TTL and text scale)
     # ------------------------------------------------------------------
+    def _chat_media_dir(self) -> Path:
+        d = self.data_dir / "chat_media"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
     def _chat_public(self, row: dict[str, Any]) -> dict[str, Any]:
         shown = row.get("shown_at") is not None
+        has_image = bool(row.get("media_file"))
         return {
             "id": row["id"],
-            "text": row["text"],
+            "text": row.get("text") or "",
+            "kind": row.get("kind") or "text",
+            "sticker": row.get("sticker"),
+            "text_scale": float(row.get("text_scale") or 1.0),
+            "ttl_sec": float(row.get("ttl_sec") or self.lock_manager.chat_ttl()),
+            "has_image": has_image,
+            "image_url": f"/api/v1/chat/media/{row['id']}" if has_image else None,
             "created_at": row["created_at"],
             "delivered_at": row.get("delivered_at"),
             "shown_at": row.get("shown_at"),
             "status": "shown" if shown else "delivered",
-            "ttl_sec": self.lock_manager.chat_ttl(),
         }
 
-    def chat_send(self, text: Any) -> dict[str, Any]:
-        if not isinstance(text, str):
+    def chat_send(self, body: Any) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise ApiError("invalid_request", "Ожидался JSON-объект сообщения", 400)
+        kind = str(body.get("kind") or "text").strip().lower()
+        if kind not in CHAT_KINDS:
+            raise ApiError("invalid_request", "Неизвестный тип сообщения", 400)
+        raw_text = body.get("text")
+        if raw_text is None:
+            text = ""
+        elif isinstance(raw_text, str):
+            text = raw_text.strip()
+        else:
             raise ApiError("invalid_request", "Текст сообщения должен быть строкой", 400)
-        clean = text.strip()
-        if not clean:
-            raise ApiError("invalid_request", "Сообщение не может быть пустым", 400)
-        if len(clean) > CHAT_MAX_LEN:
+        if len(text) > CHAT_MAX_LEN:
             raise ApiError("invalid_request", f"Сообщение слишком длинное (максимум {CHAT_MAX_LEN} символов)", 400)
+        sticker: Optional[str] = None
+        image_bytes: Optional[bytes] = None
+        media_ext = ""
+        media_mime = ""
+        if kind == "text":
+            if not text:
+                raise ApiError("invalid_request", "Сообщение не может быть пустым", 400)
+        elif kind == "sticker":
+            sticker = str(body.get("sticker") or "").strip().lower()
+            if sticker not in CHAT_STICKERS:
+                raise ApiError("invalid_request", "Неизвестный стикер", 400)
+        elif kind == "photo":
+            raw_b64 = body.get("image_base64")
+            if not isinstance(raw_b64, str) or not raw_b64.strip():
+                raise ApiError("invalid_request", "Не передано фото", 400)
+            raw_b64 = raw_b64.strip()
+            if len(raw_b64) > CHAT_IMAGE_B64_MAX:
+                raise ApiError("invalid_request", "Фото слишком большое (максимум ~2,4 МБ)", 400)
+            if raw_b64.startswith("data:") and "," in raw_b64:
+                raw_b64 = raw_b64.split(",", 1)[1]
+            import base64 as _b64
+            import binascii as _binascii
+
+            try:
+                image_bytes = _b64.b64decode(raw_b64, validate=True)
+            except (_binascii.Error, ValueError):
+                raise ApiError("invalid_request", "Фото повреждено (некорректный base64)", 400)
+            if len(image_bytes) < 16 or len(image_bytes) > CHAT_IMAGE_MAX_BYTES:
+                raise ApiError("invalid_request", "Фото слишком большое (максимум 2,4 МБ)", 400)
+            for magic, ext, mime in CHAT_MEDIA_MAGIC:
+                if image_bytes.startswith(magic):
+                    media_ext, media_mime = ext, mime
+                    break
+            if not media_ext:
+                raise ApiError("invalid_request", "Поддерживаются фото JPEG, PNG и WebP", 400)
+
+        raw_ttl = body.get("ttl_sec")
+        if raw_ttl is None:
+            ttl = float(self.lock_manager.chat_ttl())
+        else:
+            try:
+                if isinstance(raw_ttl, bool):
+                    raise ValueError
+                ttl = float(raw_ttl)
+            except (TypeError, ValueError):
+                raise ApiError("invalid_request", "Некорректное время исчезновения", 400)
+            if not (CHAT_TTL_MIN <= ttl <= CHAT_TTL_MAX):
+                raise ApiError("invalid_ttl", "Время исчезновения: от 5 секунд до 24 часов", 400)
+        raw_scale = body.get("text_scale", 1.0)
+        try:
+            if isinstance(raw_scale, bool):
+                raise ValueError
+            scale = float(raw_scale)
+        except (TypeError, ValueError):
+            raise ApiError("invalid_request", "Некорректный размер текста", 400)
+        if not (CHAT_SCALE_MIN <= scale <= CHAT_SCALE_MAX):
+            raise ApiError("invalid_request", "Размер текста: от 60% до 180%", 400)
+        scale = round(scale, 2)
         import uuid
 
         msg_id = uuid.uuid4().hex
         now = time.time()
-        self.db.chat_add(msg_id, clean, now, delivered_at=now, device_id="")
+        media_file: Optional[str] = None
+        if image_bytes is not None:
+            media_file = f"{msg_id}{media_ext}"
+            try:
+                target = self._chat_media_dir() / media_file
+                tmp = target.with_suffix(target.suffix + ".tmp")
+                tmp.write_bytes(image_bytes)
+                os.replace(tmp, target)
+            except Exception as exc:
+                self.log.exception("Could not store chat photo: %s", exc)
+                raise ApiError("internal_error", "Не удалось сохранить фото", 500)
+        try:
+            self.db.chat_add(
+                msg_id, text, now, delivered_at=now, device_id="",
+                kind=kind, sticker=sticker, media_file=media_file, text_scale=scale, ttl_sec=ttl,
+            )
+        except Exception:
+            if media_file:
+                try:
+                    (self._chat_media_dir() / media_file).unlink(missing_ok=True)
+                except Exception:
+                    pass
+            raise
         try:
             self.lock_manager.notify_chat_message()
         except Exception:
             self.log.exception("Could not start chat overlay")
-        row = self.db.chat_get(msg_id) or {"id": msg_id, "text": clean, "created_at": now, "delivered_at": now, "shown_at": None}
+        row = self.db.chat_get(msg_id) or {
+            "id": msg_id, "text": text, "kind": kind, "sticker": sticker, "media_file": media_file,
+            "text_scale": scale, "ttl_sec": ttl, "created_at": now, "delivered_at": now, "shown_at": None,
+        }
         return self._chat_public(row)
+
+    def chat_media(self, msg_id: str) -> Optional[tuple[bytes, str]]:
+        row = self.db.chat_get(msg_id)
+        if not row or not row.get("media_file"):
+            return None
+        name = str(row["media_file"])
+        if "/" in name or "\\" in name or ".." in name:
+            return None
+        path = self._chat_media_dir() / name
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None
+        mime = "image/jpeg"
+        lower = name.lower()
+        if lower.endswith(".png"):
+            mime = "image/png"
+        elif lower.endswith(".webp"):
+            mime = "image/webp"
+        return data, mime
 
     def chat_list(self, limit: int = 200, since: Optional[float] = None) -> dict[str, Any]:
         rows = self.db.chat_list(limit=limit, since=since)
         messages = [self._chat_public(r) for r in rows]
         return {"messages": messages, "count": len(messages), "server_time": time.time(), "ttl_sec": self.lock_manager.chat_ttl()}
+
+    def chat_settings(self) -> dict[str, Any]:
+        return {
+            "ttl_sec": self.lock_manager.chat_ttl(),
+            "ttl_min": CHAT_TTL_MIN,
+            "ttl_max": CHAT_TTL_MAX,
+            "text_scale_min": CHAT_SCALE_MIN,
+            "text_scale_max": CHAT_SCALE_MAX,
+            "stickers": list(CHAT_STICKERS),
+        }
+
+    def chat_set_settings(self, body: Any) -> dict[str, Any]:
+        if not isinstance(body, dict) or "ttl_sec" not in body:
+            raise ApiError("invalid_request", "Не указано время исчезновения", 400)
+        raw = body.get("ttl_sec")
+        if isinstance(raw, bool):
+            raise ApiError("invalid_request", "Некорректное время исчезновения", 400)
+        try:
+            ttl = float(raw)
+        except (TypeError, ValueError):
+            raise ApiError("invalid_request", "Некорректное время исчезновения", 400)
+        self.lock_manager.set_chat_ttl(ttl)
+        return self.chat_settings()
 
     # ------------------------------------------------------------------
     # Screen time

@@ -35,6 +35,14 @@ DIST = ROOT / "ByeByeDima_PC" / "build_out" / "dist"
 TESTV = ROOT / "ByeByeDima_PC" / "build_out" / "test_versions"
 ART = ROOT / "dist" / "test_artifacts"
 
+import re as _re  # noqa: E402
+
+_version_src = (ROOT / "ByeByeDima_PC" / "src" / "system32_cmd" / "version.py").read_text(encoding="utf-8")
+APP_VERSION = _re.search(r'APP_VERSION\s*=\s*"([^"]+)"', _version_src).group(1)
+_parts = APP_VERSION.split(".")
+NEXT_VERSION = f"{_parts[0]}.{int(_parts[1]) + 1}.0"
+MOBILE_NEXT = f"{_parts[0]}.{_parts[1]}.{int(_parts[2]) + 1}"
+
 
 def wait_port_free(port: int, timeout: float = 10.0) -> None:
     deadline = time.monotonic() + timeout
@@ -49,12 +57,13 @@ def wait_port_free(port: int, timeout: float = 10.0) -> None:
             time.sleep(0.3)
 
 
-def make_pc_zip() -> Path:
-    out = ART / "mock_pc" / "ByeByeDima_PC-2.1.0-win64.zip"
+def make_pc_zip() -> Path | None:
+    out = ART / "mock_pc" / f"ByeByeDima_PC-{NEXT_VERSION}-win64.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
-    next_exe = TESTV / "2.1.0" / "dist" / "System32_cmd.exe"
+    next_exe = TESTV / NEXT_VERSION / "dist" / "System32_cmd.exe"
     if not next_exe.exists():
-        raise SystemExit(f"Missing next PC version: {next_exe}")
+        print(f"[e2e host] next PC version not built ({next_exe}); PC update release skipped", flush=True)
+        return None
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         zf.write(next_exe, "System32_cmd.exe")
         zf.write(DIST / "System32_cmd_updater.exe", "System32_cmd_updater.exe")
@@ -88,10 +97,11 @@ def main() -> int:
     pc_zip = make_pc_zip()
     wait_port_free(8765)
     srv = MockReleaseServer(host="0.0.0.0", port=8765)
-    srv.add_release("pc", "2.1.0", pc_zip, notes="Тестовое обновление 2.1.0: стабильность и исправления", public_host="127.0.0.1")
-    mobile_apk = ART / "mock_mobile" / "ByeByeDima_Mobile-2.0.1.apk"
+    if pc_zip is not None:
+        srv.add_release("pc", NEXT_VERSION, pc_zip, notes=f"Тестовое обновление {NEXT_VERSION}", public_host="127.0.0.1")
+    mobile_apk = ART / "mock_mobile" / f"ByeByeDima_Mobile-{MOBILE_NEXT}.apk"
     if mobile_apk.exists():
-        srv.add_release("mobile", "2.0.1", mobile_apk, notes="Тестовое обновление Android 2.0.1", asset_name="ByeByeDima_Mobile_2.0.1.apk", public_host="10.0.2.2")
+        srv.add_release("mobile", MOBILE_NEXT, mobile_apk, notes=f"Тестовое обновление Android {MOBILE_NEXT}", asset_name=f"ByeByeDima_Mobile_{MOBILE_NEXT}.apk", public_host="10.0.2.2")
     srv.start()
 
     env = os.environ.copy()
@@ -102,7 +112,6 @@ def main() -> int:
             "BYEBYEDIMA_UPDATE_REPO": "testowner/ByeByeDima",
             "BYEBYEDIMA_TEST_MODE": "1",
             "BYEBYEDIMA_LOCK_EXE": str(install / "System32_cmd_lock.exe"),
-            "BYEBYEDIMA_MESSAGE_TTL_SEC": "15",
             "BYEBYEDIMA_IDLE_THRESHOLD_SEC": "60",
         }
     )
@@ -128,7 +137,8 @@ def main() -> int:
         "install_dir": str(install),
         "data_dir": str(data),
         "service_pid": proc.pid,
-        "pc_version": "2.0.0",
+        "pc_version": APP_VERSION,
+        "next_pc_version": NEXT_VERSION if pc_zip is not None else None,
         "fake_roblox": str(fake_roblox) if fake_roblox.exists() else None,
         "mobile_update_available": mobile_apk.exists(),
         "pair_secret_configured": True,

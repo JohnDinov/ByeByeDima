@@ -83,7 +83,10 @@
 | POST | `/api/v1/lock/cancel` | да | Отменить расписание или снять активную блокировку с телефона |
 | POST | `/api/v1/sleep` | — | Удалён в v1.0 → `410 gone` |
 | GET | `/api/v1/chat/messages?limit=&since=` | да | История сообщений (хронологически) со статусами |
-| POST | `/api/v1/chat/messages` | да | `{"text"}` — отправить сообщение на экран ПК / блокировки |
+| POST | `/api/v1/chat/messages` | да | Сообщение на экран ПК / блокировки: текст, стикер или фото |
+| GET | `/api/v1/chat/media/{id}` | да | Бинарное фото сообщения (`image/jpeg`, `image/png`, `image/webp`) |
+| GET | `/api/v1/chat/settings` | да | Настройки чата: TTL по умолчанию, лимиты, список стикеров |
+| POST | `/api/v1/chat/settings` | да | `{"ttl_sec"}` — сохранить TTL по умолчанию на ПК |
 | GET | `/api/v1/screentime/report?period=&from=&to=` | да | Статистика экранного времени, приложений и графиков |
 | POST | `/api/v1/update/check` | да | Проверить обновление ПК через GitHub Releases |
 | POST | `/api/v1/update/apply` | да | Запустить фоновое обновление ПК |
@@ -139,7 +142,7 @@
 `POST /lock/cancel` — отменяет запланированную блокировку или снимает активную (`finished`, `reason=cancelled_by_phone`).
 
 **Исполнение на ПК.** Служба `System32_cmd.exe` хранит расписание в SQLite (`kv.lock_state`) и запускает отдельный процесс `System32_cmd_lock.exe --mode lock`. Экран блокировки:
-* полноэкранное topmost-окно на весь виртуальный экран, градиентный фон, анимированный заголовок «Дима, пора спать...», обратный отсчёт до конца блокировки;
+* полноэкранное topmost-окно на весь виртуальный экран в стиле «ночной стол»: тёмный фон с мерцающими звёздами и полумесяцем, серифный заголовок «Пора спать.» (Playfair Display, кириллица), круговая шкала с 60 делениями, янтарная дуга прогресса и бегущая метка, крупный табличный обратный отсчёт (Manrope), PIN-панель с круглыми клавишами; сообщения чата — текст, стикеры и фото — появляются как отдельные карточки поверх фона;
 * скрывает панель задач и не даёт переключиться (хук клавиатуры блокирует Win, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+F4, Ctrl+Shift+Esc); **не блокирует Ctrl+Alt+Del, экран безопасности Windows и восстановление системы**;
 * экранная клавиатура PIN + ввод с физической клавиатуры (PIN или аварийный код владельца из `RECOVERY.txt`, нормализуется без учёта регистра и дефисов);
 * 5 неверных попыток за 120 с → блокировка ввода на 30 с;
@@ -149,20 +152,29 @@
 
 **Loopback-канал для `System32_cmd_lock.exe`** (заголовок `X-Control-Token` из `runtime.json`): `GET /lock/ui-state`, `GET /lock/state`, `POST /lock/ui-unlock {secret}`, `POST /lock/ui-shown {ids}`, `POST /lock/emergency-unlock`, `POST /lock/cancel`, `POST /stop`, `POST /uninstall`, `GET /status`.
 
-### Чат
+### Чат (v2.1: текст, стикеры, фото, настраиваемый TTL)
 
-`POST /chat/messages`:
+`POST /chat/messages` принимает один объект:
 
 ```json
-{ "text": "Дима, ложись спать!" }
+{ "kind": "text", "text": "Дима, ложись спать!", "text_scale": 1.2, "ttl_sec": 120 }
+{ "kind": "sticker", "sticker": "moon", "text": "Спокойной ночи", "ttl_sec": 300 }
+{ "kind": "photo", "image_base64": "<jpeg/png/webp>", "text": "Подпись", "text_scale": 1.0, "ttl_sec": 60 }
 ```
 
-* Текст обрезается по краям, 1..600 символов; `id` — 32 hex; `delivered_at = created_at`; `status: "delivered"`.
-* Сообщение показывается **на 120 секунд** (в тестовом режиме TTL можно уменьшить через `BYEBYEDIMA_MESSAGE_TTL_SEC`). Когда процесс отображения реально создал окно сообщения, он отправляет `POST /lock/ui-shown {ids}` → `shown_at` заполняется, `status: "shown"`.
-* Вне активной блокировки сообщения показывает лёгкий topmost-оверлей `System32_cmd_lock.exe --mode messages` (по одному прозрачному окну на сообщение, градиентный текст, плавное появление/исчезновение). Во время активной блокировки сообщения рисует основной экран блокировки.
-* Несколько сообщений размещаются в случайных **непересекающихся** позициях по всему экрану и не перекрывают клавиатуру PIN. У каждого сообщения свой таймер 120 с.
-* `GET /chat/messages?limit=200&since=<unix>` возвращает сообщения в хронологическом порядке: `{id, text, created_at, delivered_at, shown_at, status: "delivered"|"shown", ttl_sec}`.
-* Ошибки: `invalid_request` (400).
+* `kind`: `text` (по умолчанию) | `sticker` | `photo`.
+* `text`: обрезается по краям, 0..600 символов; для `text` — обязательно, для `sticker`/`photo` — необязательная подпись.
+* `sticker`: одно из `moon`, `zzz`, `no_phone`, `alarm`, `heart`, `star`, `cloud`, `lamp` (общий набор `tools/make_stickers.py`: `ByeByeDima_PC/assets/stickers/*.png` и `res/drawable-nodpi/sticker_*.png`).
+* `photo`: `image_base64` (можно с префиксом `data:image/...;base64,`), после декодирования до 2,4 МБ; проверяется сигнатура JPEG/PNG/WebP. Файл хранится в `<data_dir>/chat_media/<id>.<ext>`, отдаётся только с авторизацией по `GET /chat/media/{id}` (без JSON-обёртки). Из истории фото доступно по `image_url`.
+* `text_scale`: 0.6..1.8 (по умолчанию 1.0) — размер текста относительно экрана ПК. На экране блокировки базовый кегль = 5% меньшей стороны экрана × `text_scale`; подписи к стикерам/фото — 3.4% × `text_scale`.
+* `ttl_sec`: 5..86400 (по умолчанию — сохранённый на ПК TTL из `/chat/settings`, изначально 120 с). У каждого сообщения свой срок жизни; TTL хранится в БД (`chat_messages.ttl_sec`).
+* `id` — 32 hex; `delivered_at = created_at`; `status: "delivered"`.
+* `GET /chat/settings` → `{ttl_sec, ttl_min, ttl_max, text_scale_min, text_scale_max, stickers}`. `POST /chat/settings {"ttl_sec": N}` сохраняет TTL по умолчанию в `kv.chat_ttl_sec`; это значение также в `message_ttl_sec` у `/lock/state` и `/lock/ui-state`.
+* Когда процесс отображения реально создал окно сообщения, он отправляет `POST /lock/ui-shown {ids}` → `shown_at` заполняется, `status: "shown"`.
+* Вне активной блокировки сообщения показывает topmost-оверлей `System32_cmd_lock.exe --mode messages` (прозрачное окно на сообщение). Во время активной блокировки сообщения рисует основной экран блокировки: тёмный «ночной» фон, круглая шкала-таймер, PIN-панель; текст/стикеры/фото размещаются в колонках слева и справа от PIN-панели, не перекрывая её и друг друга; у каждого сообщения собственный TTL и плавное появление/исчезновение.
+* `GET /chat/messages?limit=200&since=<unix>` возвращает сообщения в хронологическом порядке: `{id, kind, text, sticker, text_scale, ttl_sec, has_image, image_url, created_at, delivered_at, shown_at, status, image_url}`; старые текстовые клиенты читают `text`/`status`/`ttl_sec`.
+* Миграция v2.0.0 → v2.1: при открытии SQLite-базы колонки `kind, sticker, media_file, text_scale, ttl_sec` добавляются в существующую `chat_messages` автоматически (старые сообщения получают `kind='text'`, `ttl_sec=120`).
+* Ошибки: `invalid_request` (400), `invalid_ttl` (400), `not_found` (404), `unauthorized` (401).
 
 ### Экранное время
 

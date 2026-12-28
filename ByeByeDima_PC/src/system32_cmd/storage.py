@@ -48,10 +48,23 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at REAL NOT NULL,
     delivered_at REAL,
     shown_at REAL,
-    device_id TEXT
+    device_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'text',
+    sticker TEXT,
+    media_file TEXT,
+    text_scale REAL NOT NULL DEFAULT 1.0,
+    ttl_sec REAL NOT NULL DEFAULT 120.0
 );
 CREATE INDEX IF NOT EXISTS idx_chat_created ON chat_messages(created_at);
 """
+
+CHAT_MIGRATIONS = {
+    "kind": "ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'",
+    "sticker": "ALTER TABLE chat_messages ADD COLUMN sticker TEXT",
+    "media_file": "ALTER TABLE chat_messages ADD COLUMN media_file TEXT",
+    "text_scale": "ALTER TABLE chat_messages ADD COLUMN text_scale REAL NOT NULL DEFAULT 1.0",
+    "ttl_sec": "ALTER TABLE chat_messages ADD COLUMN ttl_sec REAL NOT NULL DEFAULT 120.0",
+}
 
 
 class Database:
@@ -65,6 +78,11 @@ class Database:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.executescript(SCHEMA)
+            # Migrate v2.0 databases in place (text-only chat_messages table).
+            existing = {row[1] for row in self.conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+            for col, ddl in CHAT_MIGRATIONS.items():
+                if col not in existing:
+                    self.conn.execute(ddl)
             self.conn.commit()
 
     def close(self) -> None:
@@ -155,10 +173,23 @@ class Database:
         self.execute("INSERT INTO launch_events(app_id, ts) VALUES(?, ?)", (app_id, float(ts)))
 
     # -- chat ---------------------------------------------------------------
-    def chat_add(self, msg_id: str, text: str, created_at: float, delivered_at: Optional[float], device_id: str) -> None:
+    def chat_add(
+        self,
+        msg_id: str,
+        text: str,
+        created_at: float,
+        delivered_at: Optional[float],
+        device_id: str,
+        kind: str = "text",
+        sticker: Optional[str] = None,
+        media_file: Optional[str] = None,
+        text_scale: float = 1.0,
+        ttl_sec: float = 120.0,
+    ) -> None:
         self.execute(
-            "INSERT INTO chat_messages(id, text, created_at, delivered_at, shown_at, device_id) VALUES(?,?,?,?,NULL,?)",
-            (msg_id, text, float(created_at), delivered_at, device_id),
+            "INSERT INTO chat_messages(id, text, created_at, delivered_at, shown_at, device_id, kind, sticker, media_file, text_scale, ttl_sec) "
+            "VALUES(?,?,?,?,NULL,?,?,?,?,?,?)",
+            (msg_id, text, float(created_at), delivered_at, device_id, kind, sticker, media_file, float(text_scale), float(ttl_sec)),
         )
 
     def chat_mark_shown(self, ids: list[str], ts: float) -> list[str]:
@@ -192,10 +223,16 @@ class Database:
         return out
 
     def chat_undisplayed_or_recent(self, now: float, ttl: float = 120.0) -> list[dict]:
-        """Messages a display process may still need: never shown & fresh, or shown recently."""
-        grace = 15.0
+        """Messages a display process may still need, using each message's own TTL.
+
+        * never shown and not expired yet (e.g. sent while the display process was not running);
+        * shown recently and still inside its lifetime (so a restarting overlay can keep timing).
+        """
         rows = self.query(
-            "SELECT * FROM chat_messages WHERE (shown_at IS NULL AND created_at >= ?) OR (shown_at IS NOT NULL AND shown_at + ? > ?) ORDER BY created_at ASC",
-            (now - ttl - grace, float(ttl), now),
+            "SELECT * FROM chat_messages "
+            "WHERE (shown_at IS NULL AND created_at + COALESCE(ttl_sec, ?) >= ?) "
+            "   OR (shown_at IS NOT NULL AND shown_at + COALESCE(ttl_sec, ?) > ?) "
+            "ORDER BY created_at ASC",
+            (float(ttl), now, float(ttl), now),
         )
         return [dict(r) for r in rows]

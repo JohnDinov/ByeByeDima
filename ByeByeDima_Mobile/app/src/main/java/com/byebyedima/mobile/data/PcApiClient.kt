@@ -5,6 +5,7 @@ import com.byebyedima.mobile.core.AppInfo
 import com.byebyedima.mobile.core.AppUsage
 import com.byebyedima.mobile.core.ChartPoint
 import com.byebyedima.mobile.core.ChatMessage
+import com.byebyedima.mobile.core.ChatSettings
 import com.byebyedima.mobile.core.LockState
 import com.byebyedima.mobile.core.PairOutcome
 import com.byebyedima.mobile.core.PcInfo
@@ -336,6 +337,36 @@ class PcApiClient(
     }
 
     // -- Chat ----------------------------------------------------------------------
+    private fun parseChatMessage(o: JSONObject): ChatMessage = ChatMessage(
+        id = o.str("id"),
+        text = o.str("text"),
+        createdAt = o.optDouble("created_at", 0.0),
+        deliveredAt = o.dblOrNull("delivered_at"),
+        shownAt = o.dblOrNull("shown_at"),
+        status = o.str("status").ifEmpty { "delivered" },
+        ttlSec = o.optDouble("ttl_sec", 120.0),
+        kind = o.str("kind").ifEmpty { "text" },
+        sticker = o.strOrNull("sticker"),
+        textScale = o.optDouble("text_scale", 1.0).let { if (it.isFinite() && it > 0.0) it else 1.0 },
+        hasImage = o.optBoolean("has_image", false),
+        imageUrl = o.strOrNull("image_url"),
+    )
+
+    private fun parseChatSettings(o: JSONObject): ChatSettings {
+        val stickers = ArrayList<String>()
+        o.optJSONArray("stickers")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i, "").takeIf { it.isNotBlank() }?.let { stickers.add(it) }
+        }
+        return ChatSettings(
+            ttlSec = o.optDouble("ttl_sec", 120.0),
+            ttlMin = o.optDouble("ttl_min", 5.0),
+            ttlMax = o.optDouble("ttl_max", 86400.0),
+            textScaleMin = o.optDouble("text_scale_min", 0.6),
+            textScaleMax = o.optDouble("text_scale_max", 1.8),
+            stickers = stickers,
+        )
+    }
+
     suspend fun getChatMessages(limit: Int = 200, since: Double? = null): List<ChatMessage> {
         val q = StringBuilder("?limit=$limit")
         if (since != null) q.append("&since=$since")
@@ -344,32 +375,112 @@ class PcApiClient(
         val out = ArrayList<ChatMessage>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out.add(
-                ChatMessage(
-                    id = o.str("id"),
-                    text = o.str("text"),
-                    createdAt = o.optDouble("created_at", 0.0),
-                    deliveredAt = o.dblOrNull("delivered_at"),
-                    shownAt = o.dblOrNull("shown_at"),
-                    status = o.str("status").ifEmpty { "delivered" },
-                    ttlSec = o.optDouble("ttl_sec", 120.0),
-                )
-            )
+            out.add(parseChatMessage(o))
         }
         return out
     }
 
-    suspend fun sendChatMessage(text: String, requestId: String? = null): ChatMessage {
-        val r = execute("POST", "/api/v1/chat/messages", JSONObject().put("text", text), requestId)
-        return ChatMessage(
-            id = r.str("id"),
-            text = r.str("text"),
-            createdAt = r.optDouble("created_at", 0.0),
-            deliveredAt = r.dblOrNull("delivered_at"),
-            shownAt = r.dblOrNull("shown_at"),
-            status = r.str("status").ifEmpty { "delivered" },
-            ttlSec = r.optDouble("ttl_sec", 120.0),
-        )
+    private fun chatPayload(
+        kind: String,
+        text: String?,
+        sticker: String?,
+        imageBase64: String?,
+        ttlSec: Double?,
+        textScale: Double,
+    ): JSONObject {
+        val body = JSONObject()
+            .put("kind", kind)
+            .put("text_scale", textScale)
+        if (!text.isNullOrBlank()) body.put("text", text.trim())
+        if (kind == "sticker" && !sticker.isNullOrBlank()) body.put("sticker", sticker)
+        if (kind == "photo" && !imageBase64.isNullOrBlank()) body.put("image_base64", imageBase64)
+        if (ttlSec != null) body.put("ttl_sec", ttlSec)
+        return body
+    }
+
+    suspend fun sendChatMessage(
+        text: String,
+        ttlSec: Double? = null,
+        textScale: Double = 1.0,
+        requestId: String? = null,
+    ): ChatMessage {
+        val body = chatPayload("text", text, null, null, ttlSec, textScale)
+        return parseChatMessage(execute("POST", "/api/v1/chat/messages", body, requestId))
+    }
+
+    suspend fun sendChatSticker(
+        sticker: String,
+        caption: String? = null,
+        ttlSec: Double? = null,
+        textScale: Double = 1.0,
+        requestId: String? = null,
+    ): ChatMessage {
+        val body = chatPayload("sticker", caption, sticker, null, ttlSec, textScale)
+        return parseChatMessage(execute("POST", "/api/v1/chat/messages", body, requestId))
+    }
+
+    suspend fun sendChatPhoto(
+        imageBase64: String,
+        caption: String? = null,
+        ttlSec: Double? = null,
+        textScale: Double = 1.0,
+        requestId: String? = null,
+    ): ChatMessage {
+        val body = chatPayload("photo", caption, null, imageBase64, ttlSec, textScale)
+        return parseChatMessage(execute("POST", "/api/v1/chat/messages", body, requestId))
+    }
+
+    suspend fun getChatSettings(): ChatSettings =
+        parseChatSettings(execute("GET", "/api/v1/chat/settings"))
+
+    suspend fun setChatSettings(ttlSec: Double): ChatSettings =
+        parseChatSettings(execute("POST", "/api/v1/chat/settings", JSONObject().put("ttl_sec", ttlSec)))
+
+    /** Authenticated binary download of a chat photo (the endpoint is not JSON). */
+    suspend fun getChatMedia(id: String): ByteArray {
+        val builder = Request.Builder().url("$base/api/v1/chat/media/$id").header("Accept", "image/*")
+        if (!token.isNullOrEmpty()) builder.header("Authorization", "Bearer $token")
+        val request = builder.get().build()
+        return suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(mapError(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (!cont.isActive) {
+                        response.close()
+                        return
+                    }
+                    try {
+                        response.use { resp ->
+                            val raw = resp.body?.bytes() ?: ByteArray(0)
+                            if (resp.isSuccessful && raw.isNotEmpty()) {
+                                cont.resume(raw)
+                                return
+                            }
+                            val json = runCatching { JSONObject(raw.toString(Charsets.UTF_8)) }.getOrNull()
+                            val err = json?.optJSONObject("error")
+                            var code = err?.optString("code", "") ?: ""
+                            var message = err?.optString("message", "") ?: ""
+                            if (resp.code == 401) {
+                                code = "unauthorized"
+                                if (message.isBlank()) message = "Требуется повторное подключение"
+                            }
+                            if (code.isBlank()) code = "http_${resp.code}"
+                            if (message.isBlank()) message = "Не удалось загрузить фото (HTTP ${resp.code})"
+                            cont.resumeWithException(ApiException(code, message, resp.code))
+                        }
+                    } catch (e: ApiException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    } catch (e: Exception) {
+                        if (cont.isActive) cont.resumeWithException(mapError(e))
+                    }
+                }
+            })
+        }
     }
 
     // -- Screen time -----------------------------------------------------------------

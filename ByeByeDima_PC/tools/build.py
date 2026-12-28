@@ -230,6 +230,11 @@ def main() -> int:
     version_file(ver_up, version, "System32_cmd_updater", "System32_cmd updater (ByeByeDima)")
     version_file(ver_lock, version, "System32_cmd_lock", "ByeByeDima Lock screen & chat overlay")
 
+    lock_data = [
+        "--add-data", f"{ASSETS / 'manrope_variable.ttf'};assets",
+        "--add-data", f"{ASSETS / 'playfair_display.ttf'};assets",
+        "--add-data", f"{ASSETS / 'stickers'};assets/stickers",
+    ]
     old_version_py = None
     try:
         if args.version:
@@ -243,7 +248,7 @@ def main() -> int:
                 dist_dir,
                 out_root,
                 exclude_tkinter=False,
-                extra=["--add-data", f"{ASSETS / 'manrope_variable.ttf'};assets"],
+                extra=lock_data,
             )
         else:
             run_pyinstaller(PC_DIR / "launcher_pc.py", "System32_cmd", ASSETS / "icon.ico", ver_pc, dist_dir, out_root)
@@ -267,7 +272,7 @@ def main() -> int:
                 dist_dir,
                 out_root,
                 exclude_tkinter=False,
-                extra=["--add-data", f"{ASSETS / 'manrope_variable.ttf'};assets"],
+                extra=lock_data,
             )
     finally:
         if old_version_py is not None:

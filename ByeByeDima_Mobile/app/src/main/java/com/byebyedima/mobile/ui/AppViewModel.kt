@@ -297,10 +297,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val res = api.play()
                 _playState.value = PlayUiState.Active(res)
                 graph.connection.kick()
-                if (!res.foreground) emitMessage("Roblox запущен, но окно не удалось вывести на передний план")
+                if (!res.foreground) emitMessage("Окно Roblox не вышло вперёд")
             } catch (e: ApiException) {
                 _playState.value = PlayUiState.Error(e.message, e.code)
-                if (e.code == "roblox_not_installed") emitMessage("Roblox не установлен на компьютере")
+                if (e.code == "roblox_not_installed") emitMessage("Roblox не установлен")
             } catch (e: Exception) {
                 _playState.value = PlayUiState.Error("Не удалось запустить Roblox")
             }
@@ -362,7 +362,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _todayScreenTime.value = rep.summary.totalSeconds
             }
             runCatching { api.getChatMessages(limit = 1) }.onSuccess { msgs ->
-                _lastChatText.value = msgs.lastOrNull()?.text
+                val last = msgs.lastOrNull()
+                _lastChatText.value = when (last?.kind) {
+                    "sticker" -> last.text.ifBlank { "Стикер" }
+                    "photo" -> last.text.ifBlank { "Фото" }
+                    else -> last?.text?.takeIf { it.isNotBlank() }
+                }
             }
         }
     }
@@ -540,7 +545,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (!dropped) {
-                    _pcUpdate.value = PcUpdateUiState.Error("Компьютер не завершил обновление вовремя. Проверьте его состояние.")
+                    _pcUpdate.value = PcUpdateUiState.Error("ПК не завершил обновление вовремя")
                     return@launch
                 }
                 _pcUpdate.value = PcUpdateUiState.Reconnecting(targetVersion)
@@ -554,17 +559,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         if (ver == targetVersion && ver != oldVersion) {
                             _pcUpdate.value = PcUpdateUiState.Done(targetVersion)
                             _updateBadge.update { it.copy(pcAvailable = false, pcVersion = targetVersion) }
-                            emitMessage("Компьютер обновлён до v$targetVersion")
+                            emitMessage("ПК обновлён до v$targetVersion")
                             return@launch
                         }
                         val since = st.connectedSince
                         if (since != null && since > waitStart + 1200) {
-                            _pcUpdate.value = PcUpdateUiState.Error("Компьютер снова на связи, но версия осталась v$ver. Обновление отменено, старая версия работает.")
+                            _pcUpdate.value = PcUpdateUiState.Error("Версия осталась v$ver")
                             return@launch
                         }
                     }
                 }
-                _pcUpdate.value = PcUpdateUiState.Error("Компьютер не вернулся на связь после обновления. Предыдущая версия должна остаться работоспособной.")
+                _pcUpdate.value = PcUpdateUiState.Error("ПК не вернулся на связь · старая версия сохранена")
             } catch (e: ApiException) {
                 _pcUpdate.value = PcUpdateUiState.Error(e.message)
             } catch (e: CancellationException) {

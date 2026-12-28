@@ -22,7 +22,7 @@ log = get_logger("api")
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{8,64}$")
 APP_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
-MAX_BODY_BYTES = 256 * 1024
+MAX_BODY_BYTES = 4 * 1024 * 1024  # chat photos are sent as base64 (<= ~2.4 MB binary)
 
 
 class SecureThreadingHTTPServer(ThreadingHTTPServer):
@@ -91,10 +91,10 @@ class ApiHandler(BaseHTTPRequestHandler):
     def log_request(self, code="-", size="-") -> None:
         log.debug("%s %s -> %s", self.address_string(), getattr(self, "path", ""), code)
 
-    def _send_bytes(self, status: int, body: bytes) -> None:
+    def _send_bytes(self, status: int, body: bytes, content_type: str = "application/json; charset=utf-8") -> None:
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -196,6 +196,16 @@ class ApiHandler(BaseHTTPRequestHandler):
                     self._send_bytes(status, body)
                     return
 
+            # Binary chat media is authenticated like every other endpoint but not wrapped in JSON.
+            media_match = re.match(r"^/api/v1/chat/media/([a-f0-9]{32})$", path)
+            if media_match and method == "GET":
+                media = app.chat_media(media_match.group(1))
+                if media is None:
+                    raise ApiError("not_found", "Фото не найдено", 404)
+                raw, mime = media
+                self._send_bytes(200, raw, content_type=mime)
+                return
+
             status, payload = self._route(method, path, query, app)
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             if cache_key and method == "POST":
@@ -255,7 +265,12 @@ class ApiHandler(BaseHTTPRequestHandler):
             return 200, {"ok": True, "result": app.chat_list(limit=limit, since=since)}
         if path == "/api/v1/chat/messages" and method == "POST":
             body = self._read_json()
-            return 200, {"ok": True, "result": app.chat_send(body.get("text"))}
+            return 200, {"ok": True, "result": app.chat_send(body)}
+        if path == "/api/v1/chat/settings" and method == "GET":
+            return 200, {"ok": True, "result": app.chat_settings()}
+        if path == "/api/v1/chat/settings" and method == "POST":
+            body = self._read_json()
+            return 200, {"ok": True, "result": app.chat_set_settings(body)}
         # ---- Screen time --------------------------------------------------------
         if path == "/api/v1/screentime/report" and method == "GET":
             period = query.get("period", ["today"])[0]

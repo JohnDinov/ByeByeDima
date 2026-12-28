@@ -357,6 +357,61 @@ def test_lock_manager_state_machine_unit(tmp_path):
         db.close()
 
 
+def test_chat_ttl_persistence_and_storage_migration_unit(tmp_path):
+    import sqlite3
+
+    # --- Old v2.0.0 chat_messages schema is migrated in place on open. ---
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE chat_messages (
+            id TEXT PRIMARY KEY, text TEXT NOT NULL, created_at REAL NOT NULL,
+            delivered_at REAL, shown_at REAL, device_id TEXT
+        );
+        INSERT INTO chat_messages(id, text, created_at, delivered_at, shown_at, device_id)
+        VALUES ('legacy-1', 'Старое сообщение', 1000.0, 1000.0, NULL, '');
+        """
+    )
+    conn.commit()
+    conn.close()
+    db = Database(db_path)
+    try:
+        cols = {r["name"] for r in db.query("PRAGMA table_info(chat_messages)")}
+        assert {"kind", "sticker", "media_file", "text_scale", "ttl_sec"} <= cols, cols
+        row = db.chat_get("legacy-1")
+        assert row["text"] == "Старое сообщение" and row["kind"] == "text"
+        assert row["text_scale"] == 1.0 and row["ttl_sec"] == 120.0
+        # Fresh per-message fields round-trip.
+        db.chat_add("m2", "Подпись", 1000.0, 1000.0, "", kind="photo", media_file="m2.jpg", text_scale=1.4, ttl_sec=17.0)
+        row2 = db.chat_get("m2")
+        assert (row2["kind"], row2["media_file"], row2["text_scale"], row2["ttl_sec"]) == ("photo", "m2.jpg", 1.4, 17.0)
+
+        # Chat TTL default is persisted in kv and validated.
+        cfg = SimpleNamespace(data_dir=tmp_path)
+        lm = LockManager(cfg, db, test_mode=True)
+        assert lm.chat_ttl() == 120.0
+        for bad in (4.9, 86400.1, float("nan")):
+            with pytest.raises(ApiError) as ei:
+                lm.set_chat_ttl(bad)
+            assert ei.value.code == "invalid_ttl"
+        assert lm.set_chat_ttl(33.0) == 33.0
+        assert db.kv_get("chat_ttl_sec") == 33.0
+        lm2 = LockManager(cfg, db, test_mode=True)
+        assert lm2.chat_ttl() == 33.0 and lm2.get_state()["message_ttl_sec"] == 33.0
+        assert lm2.ui_state()["message_ttl_sec"] == 33.0
+
+        # Per-message TTL is honored when selecting undisplayed messages.
+        now = time.time()
+        db.chat_add("fresh-short", "short", now, now, "", ttl_sec=5.0)
+        db.chat_add("old-short", "old", now - 100.0, now - 100.0, "", ttl_sec=5.0)
+        db.chat_add("old-long", "long", now - 100.0, now - 100.0, "", ttl_sec=600.0)
+        ids = [m["id"] for m in lm2.ui_state()["messages"]]
+        assert "fresh-short" in ids and "old-long" in ids and "old-short" not in ids
+    finally:
+        db.close()
+
+
 def test_lock_persistence_across_restart_unit(tmp_path):
     db = Database(tmp_path / "data.db")
     cfg = SimpleNamespace(data_dir=tmp_path)
@@ -420,10 +475,13 @@ def test_chat_message_placement_is_non_overlapping_and_avoids_keypad():
             assert not (x < px + pw and x + w > px and y < py + ph and y + h > py), ((x, y, w, h), (px, py, pw, ph))
         placed.append((x, y, w, h))
         mm.active[str(i)] = SimpleNamespace(x=x, y=y, w=w, h=h)
-    # Both anchored columns (left-aligned and right-aligned) are used for a scattered look.
-    sides = {("left" if x == 30 else "right") for x, _, _, _ in placed}
+    # Anchored columns on both sides of the obstacle: left margin and right of it.
+    # (The real lock avoids the PIN panel and title too; this synthetic obstacle checks packing.)
+    sides = {("left" if x + w <= 770 - 16 else "right") for x, _, w, _ in placed}
     assert sides == {"left", "right"}, placed
-    assert all(x == 30 or x + w == 1890 for x, _, w, _ in placed), placed
+    assert all(x == 30 or x >= 770 + 380 + 16 for x, _, _, _ in placed), placed
+    assert len({x for x, _, _, _ in placed}) >= 2
+    assert all(y >= 30 for _, y, _, _ in placed)
 
 
 def test_update_repo_embedded_fallback(monkeypatch):

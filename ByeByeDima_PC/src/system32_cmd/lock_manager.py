@@ -72,7 +72,14 @@ class LockManager:
         self._fail_count = 0
         self._pin_failures: deque[float] = deque()
         self._pin_blocked_until = 0.0
-        self._test_message_ttl = float(_env_int("BYEBYEDIMA_MESSAGE_TTL_SEC", int(MESSAGE_TTL_SEC))) if test_mode else MESSAGE_TTL_SEC
+        stored_ttl = self.db.kv_get("chat_ttl_sec") or MESSAGE_TTL_SEC
+        try:
+            stored_ttl = float(stored_ttl)
+        except (TypeError, ValueError):
+            stored_ttl = MESSAGE_TTL_SEC
+        self._chat_ttl = max(5.0, min(86400.0, stored_ttl))
+        env_ttl = os.environ.get("BYEBYEDIMA_MESSAGE_TTL_SEC", "").strip() if test_mode else ""
+        self._test_message_ttl = float(_env_int("BYEBYEDIMA_MESSAGE_TTL_SEC", int(MESSAGE_TTL_SEC))) if env_ttl else self._chat_ttl
         self._failsafe_restarts = _env_int("BYEBYEDIMA_LOCK_FAILSAFE_RESTARTS", 8) if test_mode else 8
         self._ensure_recovery()
         self._load_state()
@@ -476,7 +483,17 @@ class LockManager:
 
     # ------------------------------------------------------------------ chat
     def chat_ttl(self) -> float:
-        return self._test_message_ttl
+        return float(self._test_message_ttl)
+
+    def set_chat_ttl(self, ttl_sec: float) -> float:
+        """Change the default lifetime of chat messages (persisted on the PC)."""
+        ttl = float(ttl_sec)
+        if not (5.0 <= ttl <= 86400.0):
+            raise ApiError("invalid_ttl", "Время исчезновения: от 5 секунд до 24 часов", 400)
+        self._chat_ttl = ttl
+        self._test_message_ttl = ttl
+        self.db.kv_set("chat_ttl_sec", ttl)
+        return ttl
 
     def notify_chat_message(self) -> None:
         """Start the desktop overlay process if not locked; the lock UI picks messages itself."""
@@ -516,6 +533,7 @@ class LockManager:
                     "reason": None,
                     "server_time": now,
                     "recovery_available": True,
+                    "message_ttl_sec": self.chat_ttl(),
                 }
             state = st.get("state", "idle")
             start_at = float(st.get("start_at", 0))
@@ -533,7 +551,7 @@ class LockManager:
                 "reason": st.get("reason"),
                 "server_time": now,
                 "recovery_available": True,
-                "message_ttl_sec": self._test_message_ttl,
+                "message_ttl_sec": self.chat_ttl(),
             }
 
     def ui_state(self) -> dict[str, Any]:
@@ -546,14 +564,24 @@ class LockManager:
             start_at = float(st.get("start_at", 0)) if locked else None
             end_at = float(st.get("end_at", 0)) if locked else None
             pin_len = st.get("pin_len") if locked else None
-        candidates = self.db.chat_undisplayed_or_recent(now, ttl=self._test_message_ttl)
+        candidates = self.db.chat_undisplayed_or_recent(now, ttl=self.chat_ttl())
+        media_dir = (self.data_dir / "chat_media").resolve()
         messages = []
         for m in candidates:
-            ttl = self._test_message_ttl
+            ttl = float(m.get("ttl_sec") or self.chat_ttl())
+            media_file = m.get("media_file")
+            image_path = None
+            if media_file and "/" not in media_file and "\\" not in media_file and ".." not in media_file:
+                image_path = str(media_dir / media_file)
             messages.append(
                 {
                     "id": m["id"],
-                    "text": m["text"],
+                    "text": m.get("text") or "",
+                    "kind": m.get("kind") or "text",
+                    "sticker": m.get("sticker"),
+                    "text_scale": float(m.get("text_scale") or 1.0),
+                    "media_file": media_file,
+                    "image_path": image_path,
                     "created_at": m["created_at"],
                     "shown_at": m["shown_at"],
                     "ttl_sec": ttl,
@@ -567,7 +595,7 @@ class LockManager:
             "pin_len": pin_len,
             "server_time": now,
             "messages": messages,
-            "message_ttl_sec": self._test_message_ttl,
+            "message_ttl_sec": self.chat_ttl(),
             "state": (st or {}).get("state", "idle") if st else "idle",
         }
 

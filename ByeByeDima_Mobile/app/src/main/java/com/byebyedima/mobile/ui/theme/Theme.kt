@@ -4,7 +4,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -16,30 +15,54 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.byebyedima.mobile.R
 
+/**
+ * "Night desk" palette: ink-navy paper, warm lamp amber, ivory type, cool sky for ice
+ * and mint/coral for state. No neon rainbows, no purple gradients.
+ */
 object BbdColors {
-    val Bg = Color(0xFF050508)
-    val BgElevated = Color(0xFF0A0A12)
-    val Surface = Color(0xFF101019)
-    val SurfaceHigh = Color(0xFF161624)
-    val Outline = Color(0xFF262638)
-    val OutlineSoft = Color(0x1FFFFFFF)
-    val TextPrimary = Color(0xFFF5F5FA)
-    val TextSecondary = Color(0xFF9A9AB4)
-    val TextTertiary = Color(0xFF6B6B85)
-    val Success = Color(0xFF34D399)
-    val Warning = Color(0xFFFBBF24)
-    val Danger = Color(0xFFFB7185)
-    val Ice = Color(0xFF38BDF8)
+    val Ink0 = Color(0xFF05080E)
+    val Ink1 = Color(0xFF090E17)
+    val Ink2 = Color(0xFF0F1622)
+    val Ink3 = Color(0xFF162132)
+    val Line = Color(0xFF223149)
+    val LineSoft = Color(0xFF172235)
 
-    // Accent gradients
-    val GradSleep = listOf(Color(0xFF9F7AFF), Color(0xFF4F7BFF), Color(0xFF38BDF8))
-    val GradFreeze = listOf(Color(0xFF67E8F9), Color(0xFF38BDF8), Color(0xFF3B82F6))
-    val GradPlay = listOf(Color(0xFFFF8A7A), Color(0xFFFB7185), Color(0xFFF97316))
-    val GradUpdate = listOf(Color(0xFFBEF264), Color(0xFF34D399), Color(0xFF10B981))
-    val GradScreenTime = listOf(Color(0xFFFDBA74), Color(0xFFF472B6), Color(0xFFA78BFA))
-    val GradChat = listOf(Color(0xFFF0ABFC), Color(0xFFC084FC), Color(0xFF818CF8))
-    val GradDanger = listOf(Color(0xFFFF8A9B), Color(0xFFFB7185))
-    val GradTitle = listOf(Color(0xFFE9D5FF), Color(0xFFA5B4FC), Color(0xFF7DD3FC), Color(0xFFA5F3FC))
+    val Ivory = Color(0xFFF4EFE3)
+    val IvoryDim = Color(0xFFD9D3C6)
+    val Muted = Color(0xFF94A1B5)
+    val Dim = Color(0xFF5F6D83)
+
+    val Amber = Color(0xFFF2B35C)
+    val AmberHi = Color(0xFFFFD28A)
+    val Gold = Color(0xFFE9C46A)
+    val Mint = Color(0xFF7CD8B2)
+    val Coral = Color(0xFFF07F74)
+    val Sky = Color(0xFF7DB8D9)
+
+    // Compatibility aliases used across screens.
+    val Bg = Ink0
+    val BgElevated = Ink1
+    val Surface = Ink2
+    val SurfaceHigh = Ink3
+    val Outline = Line
+    val OutlineSoft = Color(0x1AF4EFE3)
+    val TextPrimary = Ivory
+    val TextSecondary = Muted
+    val TextTertiary = Dim
+    val Success = Mint
+    val Warning = Amber
+    val Danger = Coral
+    val Ice = Sky
+
+    // Feature accents: quiet two-stop gradients within one hue.
+    val GradSleep = listOf(AmberHi, Amber)
+    val GradFreeze = listOf(Sky, Color(0xFF5C9EC4))
+    val GradPlay = listOf(Coral, Color(0xFFDD675C))
+    val GradUpdate = listOf(Mint, Color(0xFF5EC49C))
+    val GradScreenTime = listOf(Gold, Amber)
+    val GradChat = listOf(AmberHi, Amber)
+    val GradDanger = listOf(Coral, Color(0xFFD25F55))
+    val GradTitle = listOf(Ivory, Ivory)
 }
 
 @OptIn(ExperimentalTextApi::class)
@@ -52,27 +75,46 @@ val Manrope: FontFamily = FontFamily(
     Font(R.font.manrope_variable, FontWeight.ExtraBold, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(800))),
 )
 
+/** Editorial display serif with Cyrillic (Playfair Display, OFL). */
+@OptIn(ExperimentalTextApi::class)
+val BbdDisplay: FontFamily = FontFamily(
+    Font(R.font.playfair_display, FontWeight.Normal, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+    Font(R.font.playfair_display, FontWeight.Medium, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+    Font(R.font.playfair_display, FontWeight.SemiBold, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+    Font(R.font.playfair_display, FontWeight.Bold, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
+    Font(R.font.playfair_display, FontWeight.ExtraBold, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(800))),
+)
+
+/** Tabular technical mono (OFL) for clocks, countdowns and wheel digits. */
+@OptIn(ExperimentalTextApi::class)
+val BbdMono: FontFamily = FontFamily(
+    Font(R.font.jetbrains_mono, FontWeight.Normal, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+    Font(R.font.jetbrains_mono, FontWeight.Medium, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+    Font(R.font.jetbrains_mono, FontWeight.SemiBold, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+    Font(R.font.jetbrains_mono, FontWeight.Bold, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
+)
+
 val BbdTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 44.sp, lineHeight = 48.sp, letterSpacing = (-1.6).sp,
+        fontFamily = BbdDisplay, fontWeight = FontWeight.Bold, fontSize = 60.sp, lineHeight = 62.sp, letterSpacing = (-0.6).sp,
     ),
     displayMedium = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 38.sp, lineHeight = 42.sp, letterSpacing = (-1.2).sp,
+        fontFamily = BbdDisplay, fontWeight = FontWeight.Bold, fontSize = 46.sp, lineHeight = 48.sp, letterSpacing = (-0.4).sp,
     ),
     headlineLarge = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 34.sp, letterSpacing = (-0.8).sp,
+        fontFamily = BbdDisplay, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 42.sp, letterSpacing = (-0.2).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 31.sp, letterSpacing = (-0.6).sp,
+        fontFamily = BbdDisplay, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.1).sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp,
+        fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 26.sp, letterSpacing = (-0.4).sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = (-0.1).sp,
+        fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = (-0.15).sp,
     ),
     titleSmall = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp,
+        fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = (-0.05).sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = Manrope, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 23.sp,
@@ -87,26 +129,26 @@ val BbdTypography = Typography(
         fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp,
+        fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, lineHeight = 16.sp, letterSpacing = 0.1.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.3.sp,
+        fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.2.sp,
     ),
 )
 
 private val BbdColorScheme = darkColorScheme(
-    primary = Color(0xFF9F8CFF),
-    onPrimary = Color(0xFF0B0B14),
-    secondary = Color(0xFF67E8F9),
-    onSecondary = Color(0xFF06121A),
-    background = BbdColors.Bg,
-    onBackground = BbdColors.TextPrimary,
-    surface = BbdColors.Surface,
-    onSurface = BbdColors.TextPrimary,
-    surfaceVariant = BbdColors.SurfaceHigh,
-    onSurfaceVariant = BbdColors.TextSecondary,
-    outline = BbdColors.Outline,
-    error = BbdColors.Danger,
+    primary = BbdColors.Amber,
+    onPrimary = BbdColors.Ink0,
+    secondary = BbdColors.Sky,
+    onSecondary = BbdColors.Ink0,
+    background = BbdColors.Ink0,
+    onBackground = BbdColors.Ivory,
+    surface = BbdColors.Ink2,
+    onSurface = BbdColors.Ivory,
+    surfaceVariant = BbdColors.Ink3,
+    onSurfaceVariant = BbdColors.Muted,
+    outline = BbdColors.Line,
+    error = BbdColors.Coral,
 )
 
 @Composable
@@ -117,5 +159,3 @@ fun ByeByeDimaTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
-
-fun gradientBrush(colors: List<Color>): Brush = Brush.linearGradient(colors)

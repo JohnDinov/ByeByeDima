@@ -2,9 +2,12 @@ package com.byebyedima.mobile.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -38,15 +41,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.byebyedima.mobile.data.AppGraph
 import com.byebyedima.mobile.data.SleepDebugPreset
 import com.byebyedima.mobile.domain.ConnectionStatus
-import com.byebyedima.mobile.ui.components.GlassSurface
+import com.byebyedima.mobile.ui.components.NightPanel
 import com.byebyedima.mobile.ui.screens.ChatScreen
 import com.byebyedima.mobile.ui.screens.ConnectSheetContent
 import com.byebyedima.mobile.ui.screens.FreezeScreen
@@ -125,15 +128,20 @@ fun ByeByeDimaRoot(graph: AppGraph, vm: AppViewModel = viewModel()) {
         AnimatedContent(
             targetState = screen,
             transitionSpec = {
+                val enterSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 360f)
                 if (targetState.depth > initialState.depth) {
-                    (slideInHorizontally(tween(360)) { full -> full / 3 } + fadeIn(tween(360))) togetherWith
-                        (slideOutHorizontally(tween(300)) { full -> -full / 8 } + fadeOut(tween(220)))
+                    (slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 320f)) { full -> full / 3 } +
+                        fadeIn(tween(260)) + scaleIn(enterSpring, initialScale = 0.965f)) togetherWith
+                        (slideOutHorizontally(tween(280)) { full -> -full / 7 } +
+                            fadeOut(tween(180)) + scaleOut(tween(220), targetScale = 0.985f))
                 } else if (targetState.depth < initialState.depth) {
-                    (slideInHorizontally(tween(360)) { full -> -full / 3 } + fadeIn(tween(360))) togetherWith
-                        (slideOutHorizontally(tween(300)) { full -> full / 6 } + fadeOut(tween(220)))
+                    (slideInHorizontally(tween(320)) { full -> -full / 4 } +
+                        fadeIn(tween(220)) + scaleIn(enterSpring, initialScale = 0.965f)) togetherWith
+                        (slideOutHorizontally(tween(320)) { full -> full / 4 } +
+                            fadeOut(tween(200)) + scaleOut(tween(240), targetScale = 1.02f))
                 } else {
-                    slideInHorizontally(tween(360)) { full -> full / 4 } + fadeIn(tween(360)) togetherWith
-                        slideOutHorizontally(tween(260)) { full -> -full / 8 } + fadeOut(tween(200))
+                    (slideInHorizontally(tween(340)) { full -> full / 4 } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(tween(260)) { full -> -full / 8 } + fadeOut(tween(180)))
                 }
             },
             label = "screen-transition",
@@ -213,18 +221,14 @@ fun ByeByeDimaRoot(graph: AppGraph, vm: AppViewModel = viewModel()) {
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         ) { data ->
-            GlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                background = Brush.linearGradient(listOf(Color(0xFF1C1C2C), Color(0xFF101019))),
-                borderBrush = Brush.linearGradient(listOf(Color(0x40FFFFFF), Color(0x14FFFFFF))),
-            ) {
+            NightPanel(shape = RoundedCornerShape(18.dp), accent = BbdColors.Amber) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                    modifier = Modifier.padding(start = 16.dp, end = 18.dp, top = 13.dp, bottom = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF9F8CFF)))
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(BbdColors.Amber))
                     Spacer(Modifier.width(11.dp))
-                    Text(data.visuals.message, style = BbdTypography.bodyMedium, color = BbdColors.TextPrimary)
+                    Text(data.visuals.message, style = BbdTypography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = BbdColors.Ivory)
                 }
             }
         }
@@ -235,16 +239,16 @@ fun ByeByeDimaRoot(graph: AppGraph, vm: AppViewModel = viewModel()) {
         ModalBottomSheet(
             onDismissRequest = { vm.closeConnectSheet() },
             sheetState = sheetState,
-            containerColor = Color(0xFF0B0B14),
-            contentColor = BbdColors.TextPrimary,
+            containerColor = BbdColors.Ink1,
+            contentColor = BbdColors.Ivory,
             shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
             dragHandle = {
                 Box(
                     modifier = Modifier
                         .padding(top = 10.dp, bottom = 8.dp)
-                        .size(width = 40.dp, height = 4.dp)
+                        .size(width = 38.dp, height = 3.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0x38FFFFFF))
+                        .background(BbdColors.Amber.copy(alpha = 0.7f))
                 )
             },
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) },

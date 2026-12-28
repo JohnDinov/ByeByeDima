@@ -1,11 +1,12 @@
 package com.byebyedima.mobile.ui.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -32,7 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,8 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -60,14 +66,17 @@ import com.byebyedima.mobile.domain.ConnectionStatus
 import com.byebyedima.mobile.domain.ConnectionUiState
 import com.byebyedima.mobile.ui.DiscoveryUiState
 import com.byebyedima.mobile.ui.PairingUiState
+import com.byebyedima.mobile.ui.components.AccentIconTile
 import com.byebyedima.mobile.ui.components.GhostButton
-import com.byebyedima.mobile.ui.components.GlassSurface
 import com.byebyedima.mobile.ui.components.GradientButton
 import com.byebyedima.mobile.ui.components.IconCircleButton
 import com.byebyedima.mobile.ui.components.InlineError
+import com.byebyedima.mobile.ui.components.NightPanel
 import com.byebyedima.mobile.ui.components.StatusDot
+import com.byebyedima.mobile.ui.components.bbdFieldColors
 import com.byebyedima.mobile.ui.components.bounceClick
 import com.byebyedima.mobile.ui.theme.BbdColors
+import com.byebyedima.mobile.ui.theme.BbdMono
 import com.byebyedima.mobile.ui.theme.BbdTypography
 import kotlinx.coroutines.delay
 
@@ -136,74 +145,58 @@ private fun ConnectMainView(
     var host by rememberSaveable { mutableStateOf("") }
     var port by rememberSaveable { mutableStateOf("47822") }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text("Подключение", style = BbdTypography.titleLarge.copy(fontSize = 23.sp), color = BbdColors.TextPrimary)
+        Text("Подключение", style = BbdTypography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 34.sp), color = BbdColors.Ivory)
         Spacer(Modifier.weight(1f))
         IconCircleButton(icon = R.drawable.ic_close, contentDescription = "Закрыть", onClick = onDismiss)
     }
-    Spacer(Modifier.height(10.dp))
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x1438BDF8))
-            .border(1.dp, Color(0x2E38BDF8), RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(R.drawable.ic_sparkle), contentDescription = null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(9.dp))
-        Text(
-            text = "Подключение происходит автоматически и безопасно — подтверждать что-либо на компьютере не нужно.",
-            style = BbdTypography.labelMedium.copy(lineHeight = 16.sp),
-            color = Color(0xFFBAE6FD),
-        )
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_shield), contentDescription = null, tint = BbdColors.Mint, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Автоподключение · подтверждение на ПК не нужно", style = BbdTypography.labelSmall, color = BbdColors.Muted)
     }
     Spacer(Modifier.height(14.dp))
 
     val hasActivePairing = connState.pcId != null && connState.host != null && !connState.authLost
     if (hasActivePairing) {
         PairedCard(connState = connState, onReconnect = onReconnect, onForget = onForget)
-        Spacer(Modifier.height(14.dp))
-        Text(
-            "Чтобы подключить другой компьютер, сначала нажмите «Забыть».",
-            style = BbdTypography.labelMedium,
-            color = BbdColors.TextTertiary,
-        )
+        Spacer(Modifier.height(10.dp))
+        Text("Для другого ПК сначала нажмите «Забыть».", style = BbdTypography.labelSmall, color = BbdColors.Dim)
         Spacer(Modifier.height(6.dp))
     } else {
         if (connState.authLost) {
-            InlineError("Связь с «${connState.pcName ?: "компьютером"}» потеряна. Подключите его заново — это произойдёт автоматически, без подтверждения на ПК.")
-            Spacer(Modifier.height(14.dp))
+            InlineError("Подключите «${connState.pcName ?: "компьютер"}» заново.")
+            Spacer(Modifier.height(12.dp))
         }
         if (pairingError != null) {
             InlineError(pairingError)
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
         }
 
         // ---- Wi-Fi discovery -------------------------------------------------
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("В сети Wi-Fi", style = BbdTypography.titleMedium, color = BbdColors.TextPrimary)
+            Text("В сети Wi-Fi", style = BbdTypography.titleMedium.copy(fontWeight = FontWeight.Bold), color = BbdColors.Ivory)
             Spacer(Modifier.weight(1f))
             if (discovery.scanning) {
-                CircularProgressIndicator(color = BbdColors.Ice, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                CircularProgressIndicator(color = BbdColors.Sky, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(7.dp))
-                Text("Поиск…", style = BbdTypography.labelMedium, color = BbdColors.TextSecondary)
+                Text("Поиск…", style = BbdTypography.labelMedium, color = BbdColors.Muted)
             } else {
                 val interaction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(interactionSource = interaction, indication = null) { onScan() }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, tint = BbdColors.Ice, modifier = Modifier.size(15.dp))
+                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, tint = BbdColors.Amber, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Искать", style = BbdTypography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = BbdColors.Ice)
+                    Text("Искать", style = BbdTypography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = BbdColors.Amber)
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         when {
             discovery.scanning && discovery.results.isEmpty() -> ScanningCard()
             discovery.results.isNotEmpty() -> {
@@ -214,17 +207,13 @@ private fun ConnectMainView(
                 }
             }
             discovery.hasScanned -> {
-                GlassSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    background = Brush.linearGradient(listOf(Color(0x14FFFFFF), Color(0x08FFFFFF))),
-                ) {
-                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(R.drawable.ic_wifi), contentDescription = null, tint = BbdColors.TextTertiary, modifier = Modifier.size(20.dp))
+                NightPanel(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                    Row(modifier = Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_wifi), contentDescription = null, tint = BbdColors.Muted, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("Компьютер не найден в этой сети", style = BbdTypography.titleSmall, color = BbdColors.TextPrimary)
-                            Text("Проверьте, что ПК и телефон в одной Wi-Fi сети, или введите IP-адрес компьютера вручную.", style = BbdTypography.labelMedium.copy(lineHeight = 16.sp), color = BbdColors.TextSecondary)
+                            Text("ПК не найден", style = BbdTypography.titleSmall, color = BbdColors.Ivory)
+                            Text("Тот же Wi-Fi или введите IP вручную.", style = BbdTypography.labelSmall, color = BbdColors.Muted)
                         }
                     }
                 }
@@ -232,25 +221,12 @@ private fun ConnectMainView(
             else -> Unit
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
 
         // ---- Manual IP / port --------------------------------------------------
-        Text("По IP-адресу", style = BbdTypography.titleMedium, color = BbdColors.TextPrimary)
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Color(0xFF67E8F9),
-                unfocusedBorderColor = Color(0x33FFFFFF),
-                focusedTextColor = BbdColors.TextPrimary,
-                unfocusedTextColor = BbdColors.TextPrimary,
-                cursorColor = Color(0xFF67E8F9),
-                focusedContainerColor = Color(0x0FFFFFFF),
-                unfocusedContainerColor = Color(0x0AFFFFFF),
-                focusedLabelColor = Color(0xFF7DD3FC),
-                unfocusedLabelColor = BbdColors.TextSecondary,
-                focusedPlaceholderColor = BbdColors.TextTertiary,
-                unfocusedPlaceholderColor = BbdColors.TextTertiary,
-            )
+        Text("По IP", style = BbdTypography.titleMedium.copy(fontWeight = FontWeight.Bold), color = BbdColors.Ivory)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = host,
                 onValueChange = { host = it.trim().take(63) },
@@ -258,8 +234,8 @@ private fun ConnectMainView(
                 label = { Text("IP-адрес") },
                 placeholder = { Text("192.168.1.10") },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = fieldColors,
+                shape = RoundedCornerShape(15.dp),
+                colors = bbdFieldColors(BbdColors.Sky),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             )
             OutlinedTextField(
@@ -268,8 +244,8 @@ private fun ConnectMainView(
                 modifier = Modifier.weight(1f),
                 label = { Text("Порт") },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = fieldColors,
+                shape = RoundedCornerShape(15.dp),
+                colors = bbdFieldColors(BbdColors.Sky),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             )
         }
@@ -277,87 +253,87 @@ private fun ConnectMainView(
         val portInt = port.toIntOrNull()
         val portValid = portInt != null && portInt in 1..65535
         if (host.isNotBlank() && !hostValid) {
-            Spacer(Modifier.height(6.dp))
-            Text("Введите IP-адрес или имя компьютера, например 192.168.1.10", style = BbdTypography.labelMedium, color = BbdColors.Danger)
+            Spacer(Modifier.height(5.dp))
+            Text("Неверный адрес ПК", style = BbdTypography.labelSmall, color = BbdColors.Coral)
         } else if (port.isNotBlank() && !portValid) {
-            Spacer(Modifier.height(6.dp))
-            Text("Порт должен быть от 1 до 65535", style = BbdTypography.labelMedium, color = BbdColors.Danger)
+            Spacer(Modifier.height(5.dp))
+            Text("Порт 1–65535", style = BbdTypography.labelSmall, color = BbdColors.Coral)
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         GradientButton(
-            text = "Подключить автоматически",
+            text = "Подключить",
             onClick = { if (hostValid && portValid) onPair(host, portInt ?: 47822, null) },
             modifier = Modifier.fillMaxWidth(),
             gradient = BbdColors.GradFreeze,
             enabled = hostValid && portValid,
             icon = R.drawable.ic_wifi,
-            height = 56.dp,
+            height = 54.dp,
         )
     }
 
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-        Icon(painterResource(R.drawable.ic_shield), contentDescription = null, tint = BbdColors.TextTertiary, modifier = Modifier.size(14.dp))
+        Icon(painterResource(R.drawable.ic_shield), contentDescription = null, tint = BbdColors.Dim, modifier = Modifier.size(13.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Защищённое TLS-соединение с проверкой подлинности компьютера", style = BbdTypography.labelMedium.copy(fontSize = 11.5.sp), color = BbdColors.TextTertiary)
+        Text("TLS · ключ устройства · закреплённый сертификат", style = BbdTypography.labelSmall.copy(fontSize = 10.5.sp), color = BbdColors.Dim)
     }
 }
 
 @Composable
 private fun PairedCard(connState: ConnectionUiState, onReconnect: () -> Unit, onForget: () -> Unit) {
     val dotColor = when (connState.status) {
-        ConnectionStatus.CONNECTED -> BbdColors.Success
-        ConnectionStatus.CONNECTING -> BbdColors.Warning
-        else -> BbdColors.Danger
+        ConnectionStatus.CONNECTED -> BbdColors.Mint
+        ConnectionStatus.CONNECTING -> BbdColors.Amber
+        else -> BbdColors.Coral
     }
     val statusText = when (connState.status) {
         ConnectionStatus.CONNECTED -> "Подключено"
         ConnectionStatus.CONNECTING -> "Подключение…"
         else -> connState.lastError ?: "Нет связи"
     }
-    GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    NightPanel(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), accent = BbdColors.Sky) {
+        Column(modifier = Modifier.padding(15.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Brush.linearGradient(BbdColors.GradFreeze)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(painterResource(R.drawable.ic_desktop), contentDescription = null, tint = Color(0xFF06121A), modifier = Modifier.size(24.dp))
-                }
-                Spacer(Modifier.width(12.dp))
+                AccentIconTile(icon = R.drawable.ic_desktop, accent = BbdColors.Sky, size = 42.dp, iconSize = 21.dp)
+                Spacer(Modifier.width(11.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(connState.pcName ?: "Компьютер", style = BbdTypography.titleMedium, color = BbdColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(connState.pcName ?: "Компьютер", style = BbdTypography.titleMedium, color = BbdColors.Ivory, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         text = "${connState.host ?: "?"}:${connState.port ?: 47822}" + (connState.pcVersion?.takeIf { it.isNotBlank() }?.let { " · v$it" } ?: ""),
-                        style = BbdTypography.labelMedium,
-                        color = BbdColors.TextSecondary,
+                        style = BbdTypography.labelSmall.copy(fontFamily = BbdMono),
+                        color = BbdColors.Muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(color = dotColor, size = 8.dp, pulsing = connState.status != ConnectionStatus.CONNECTED)
-                Spacer(Modifier.width(7.dp))
-                Text(statusText, style = BbdTypography.labelMedium, color = if (connState.status == ConnectionStatus.CONNECTED) BbdColors.Success else BbdColors.TextSecondary, maxLines = 2)
+                StatusDot(color = dotColor, size = 6.dp, pulsing = connState.status != ConnectionStatus.CONNECTED)
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    statusText,
+                    style = BbdTypography.labelMedium,
+                    color = if (connState.status == ConnectionStatus.CONNECTED) BbdColors.Mint else BbdColors.Muted,
+                    maxLines = 2,
+                )
             }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
                 GhostButton(
                     text = "Переподключить",
                     onClick = onReconnect,
                     modifier = Modifier.weight(1.3f),
                     icon = R.drawable.ic_refresh,
-                    height = 48.dp,
+                    height = 46.dp,
                     enabled = connState.status != ConnectionStatus.CONNECTING,
                 )
                 GhostButton(
                     text = "Забыть",
                     onClick = onForget,
                     modifier = Modifier.weight(0.8f),
-                    contentColor = BbdColors.Danger,
-                    height = 48.dp,
+                    contentColor = BbdColors.Coral,
+                    height = 46.dp,
                 )
             }
         }
@@ -370,26 +346,25 @@ private fun ScanningCard() {
     val wave by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart),
         label = "radar-wave",
     )
-    GlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        background = Brush.linearGradient(listOf(Color(0x1438BDF8), Color(0x0A0A0A18))),
-        borderBrush = Brush.linearGradient(listOf(Color(0x5538BDF8), Color(0x1438BDF8))),
-    ) {
-        Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+    NightPanel(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), accent = BbdColors.Sky) {
+        Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.matchParentSize()) {
-                    drawCircle(color = Color(0xFF38BDF8).copy(alpha = (1f - wave) * 0.35f), radius = size.minDimension * (0.35f + 0.62f * wave))
+                    drawCircle(
+                        color = BbdColors.Sky.copy(alpha = (1f - wave) * 0.45f),
+                        radius = size.minDimension * (0.30f + 0.66f * wave),
+                        style = Stroke(1.4.dp.toPx()),
+                    )
                 }
-                Icon(painterResource(R.drawable.ic_wifi), contentDescription = null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(20.dp))
+                Icon(painterResource(R.drawable.ic_wifi), contentDescription = null, tint = BbdColors.Sky, modifier = Modifier.size(19.dp))
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column {
-                Text("Ищем компьютеры в сети…", style = BbdTypography.titleSmall, color = BbdColors.TextPrimary)
-                Text("System32_cmd отвечает на UDP-запрос", style = BbdTypography.labelMedium, color = BbdColors.TextSecondary)
+                Text("Ищем ПК в сети…", style = BbdTypography.titleSmall, color = BbdColors.Ivory)
+                Text("UDP-поиск System32_cmd", style = BbdTypography.labelSmall.copy(fontFamily = BbdMono), color = BbdColors.Muted)
             }
         }
     }
@@ -398,81 +373,99 @@ private fun ScanningCard() {
 @Composable
 private fun DiscoveredPcCard(pc: DiscoveredPc, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(20.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(Color(0xFF12121E), Color(0xFF0C0C16))))
-            .border(1.dp, Brush.linearGradient(listOf(Color(0x3338BDF8), Color(0x14FFFFFF))), shape)
-            .bounceClick(interaction, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    NightPanel(
+        modifier = Modifier.fillMaxWidth().bounceClick(interaction, onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        accent = BbdColors.Sky,
     ) {
-        Box(
-            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(BbdColors.GradFreeze)),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(R.drawable.ic_desktop), contentDescription = null, tint = Color(0xFF06121A), modifier = Modifier.size(22.dp))
+            AccentIconTile(icon = R.drawable.ic_desktop, accent = BbdColors.Sky, size = 40.dp, iconSize = 20.dp)
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(pc.name, style = BbdTypography.titleMedium, color = BbdColors.Ivory, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = "${pc.host}:${pc.port}" + (if (pc.version.isNotBlank()) " · v${pc.version}" else ""),
+                    style = BbdTypography.labelSmall.copy(fontFamily = BbdMono),
+                    color = BbdColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = BbdColors.Dim, modifier = Modifier.size(20.dp))
         }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(pc.name, style = BbdTypography.titleMedium, color = BbdColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                text = "${pc.host}:${pc.port}" + (if (pc.version.isNotBlank()) " · v${pc.version}" else ""),
-                style = BbdTypography.labelMedium,
-                color = BbdColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text("Нажмите, чтобы подключиться автоматически", style = BbdTypography.labelSmall, color = Color(0xFF7DD3FC))
-        }
-        Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = BbdColors.TextTertiary, modifier = Modifier.size(22.dp))
     }
 }
 
 @Composable
 private fun AutoPairingView(state: PairingUiState.Connecting, onCancel: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(modifier = Modifier.size(82.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color(0xFF67E8F9), strokeWidth = 3.dp, modifier = Modifier.size(72.dp))
-            Icon(painterResource(R.drawable.ic_shield), contentDescription = null, tint = Color(0xFF7DD3FC), modifier = Modifier.size(30.dp))
+    val transition = rememberInfiniteTransition(label = "pairing")
+    val spin by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        label = "pairing-spin",
+    )
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(modifier = Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.matchParentSize()) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                val r = size.minDimension * 0.44f
+                drawCircle(BbdColors.Line, radius = r, center = c, style = Stroke(1.4.dp.toPx()))
+                rotate(spin, pivot = c) {
+                    drawArc(
+                        color = BbdColors.Sky,
+                        startAngle = -90f,
+                        sweepAngle = 92f,
+                        useCenter = false,
+                        topLeft = Offset(c.x - r, c.y - r),
+                        size = Size(r * 2, r * 2),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+            }
+            AccentIconTile(icon = R.drawable.ic_shield, accent = BbdColors.Sky, size = 48.dp, iconSize = 24.dp)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Подключаем «${state.pcName}»", style = BbdTypography.titleLarge, color = BbdColors.Ivory, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(4.dp))
+        Text("Проверяем ключ и сертификат ПК.", style = BbdTypography.bodySmall, color = BbdColors.Muted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(color = BbdColors.Sky, size = 6.dp, pulsing = true)
+            Spacer(Modifier.width(4.dp))
+            Text("${state.host}:${state.port}", style = BbdTypography.labelSmall.copy(fontFamily = BbdMono), color = BbdColors.Dim)
         }
         Spacer(Modifier.height(18.dp))
-        Text("Подключаем «${state.pcName}»", style = BbdTypography.titleLarge, color = BbdColors.TextPrimary, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Проверяем подлинность компьютера по общему ключу и защищаем соединение. Подтверждение на компьютере не требуется.",
-            style = BbdTypography.bodySmall,
-            color = BbdColors.TextSecondary,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StatusDot(color = BbdColors.Ice, size = 8.dp, pulsing = true)
-            Spacer(Modifier.width(7.dp))
-            Text("${state.host}:${state.port}", style = BbdTypography.labelMedium, color = BbdColors.TextTertiary)
-        }
-        Spacer(Modifier.height(22.dp))
         GhostButton(text = "Отмена", onClick = onCancel, modifier = Modifier.fillMaxWidth())
     }
 }
 
 @Composable
 private fun PairingSuccessView(pcName: String) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val scale by animateFloatAsState(if (shown) 1f else 0.6f, spring(dampingRatio = 0.55f, stiffness = 380f), label = "success-pop")
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(220), label = "success-alpha")
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            modifier = Modifier.size(84.dp).clip(CircleShape).background(Brush.linearGradient(BbdColors.GradUpdate)),
+            modifier = Modifier
+                .size(86.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha }
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(BbdColors.GradUpdate)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = Color(0xFF06120C), modifier = Modifier.size(40.dp))
+            Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = BbdColors.Ink0, modifier = Modifier.size(40.dp))
         }
-        Spacer(Modifier.height(18.dp))
-        Text("Компьютер подключён", style = BbdTypography.titleLarge, color = BbdColors.TextPrimary)
+        Spacer(Modifier.height(16.dp))
+        Text("ПК подключён", style = BbdTypography.headlineMedium.copy(fontSize = 30.sp), color = BbdColors.Ivory)
         Spacer(Modifier.height(4.dp))
-        Text(pcName, style = BbdTypography.bodyMedium, color = BbdColors.TextSecondary)
+        Text(pcName, style = BbdTypography.bodyMedium, color = BbdColors.Muted)
     }
 }

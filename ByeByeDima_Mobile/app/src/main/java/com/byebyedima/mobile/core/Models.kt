@@ -87,6 +87,20 @@ data class ChatMessage(
     val shownAt: Double?,
     val status: String,           // delivered | shown
     val ttlSec: Double = 120.0,
+    val kind: String = "text",    // text | sticker | photo
+    val sticker: String? = null,
+    val textScale: Double = 1.0,
+    val hasImage: Boolean = false,
+    val imageUrl: String? = null,
+)
+
+data class ChatSettings(
+    val ttlSec: Double = 120.0,
+    val ttlMin: Double = 5.0,
+    val ttlMax: Double = 86400.0,
+    val textScaleMin: Double = 0.6,
+    val textScaleMax: Double = 1.8,
+    val stickers: List<String> = emptyList(),
 )
 
 data class PcUpdateCheck(
