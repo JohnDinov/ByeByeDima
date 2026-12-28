@@ -424,3 +424,26 @@ def test_chat_message_placement_is_non_overlapping_and_avoids_keypad():
     sides = {("left" if x == 30 else "right") for x, _, _, _ in placed}
     assert sides == {"left", "right"}, placed
     assert all(x == 30 or x + w == 1890 for x, _, w, _ in placed), placed
+
+
+def test_update_repo_embedded_fallback(monkeypatch):
+    from types import SimpleNamespace
+    from system32_cmd import application as appmod
+
+    monkeypatch.delenv("BYEBYEDIMA_UPDATE_REPO", raising=False)
+    monkeypatch.setattr(appmod, "DEFAULT_UPDATE_REPO", "octocat/ByeByeDima")
+
+    def make_app(cfg_repo: str):
+        cfg = SimpleNamespace(get=lambda *a, **k: cfg_repo)
+        return SimpleNamespace(config=cfg)
+
+    # Placeholder in config.json -> use repository baked in at build time.
+    s = appmod.Application.update_settings(make_app("OWNER/ByeByeDima"))
+    assert s.repo == "octocat/ByeByeDima"
+    # Explicit real repository in config always wins.
+    s2 = appmod.Application.update_settings(make_app("myuser/MyRepo"))
+    assert s2.repo == "myuser/MyRepo"
+    # Environment override still has the highest priority.
+    monkeypatch.setenv("BYEBYEDIMA_UPDATE_REPO", "envuser/EnvRepo")
+    s3 = appmod.Application.update_settings(make_app("myuser/MyRepo"))
+    assert s3.repo == "envuser/EnvRepo"

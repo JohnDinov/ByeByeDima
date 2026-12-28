@@ -32,10 +32,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PC_SRC = ROOT / "ByeByeDima_PC" / "src"
-if str(PC_SRC) not in sys.path:
-    sys.path.insert(0, str(PC_SRC))
+TOOLS = ROOT / "tools"
+for _p in (str(PC_SRC), str(TOOLS)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from github_net import install_github_dns_fallback  # noqa: E402
 from system32_cmd.security import load_update_private_key, sign_file  # noqa: E402
+
+install_github_dns_fallback()
 
 CHANNEL_TITLE = {"pc": "PC", "mobile": "Mobile"}
 CHANNEL_CONTENT_TYPE = {"pc": "application/zip", "mobile": "application/vnd.android.package-archive"}
@@ -83,32 +88,65 @@ def github_request(method: str, url: str, token: str, data: bytes | None = None,
         return exc.code, parsed
 
 
-def publish(repo: str, token: str, channel: str, version: str, tag: str, notes: str, manifest_path: Path, artifact: Path) -> None:
+def publish(
+    repo: str,
+    token: str,
+    channel: str,
+    version: str,
+    tag: str,
+    notes: str,
+    manifest_path: Path,
+    artifact: Path,
+    extra_assets: list[Path] | None = None,
+) -> None:
     asset_name = artifact.name
     title = f"ByeByeDima {CHANNEL_TITLE[channel]} v{version}"
-    payload = {
-        "tag_name": tag,
-        "name": title,
-        "body": notes or title,
-        "draft": False,
-        "prerelease": False,
-        "make_latest": "false",
-    }
-    status, release = github_request("POST", f"https://api.github.com/repos/{repo}/releases", token, json.dumps(payload).encode("utf-8"))
-    if status not in (200, 201):
-        raise SystemExit(f"GitHub release creation failed ({status}): {release.get('message')}\nIf the release already exists, delete it first or bump the version.")
+    # Re-running the release for the same tag reuses the existing release and replaces
+    # its assets, so a failed upload or a rebuild can be published again safely.
+    status, release = github_request("GET", f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token)
+    if status == 200:
+        release_url = release.get("html_url", "")
+        print(f"Using existing release: {release_url}")
+    elif status == 404:
+        payload = {
+            "tag_name": tag,
+            "name": title,
+            "body": notes or title,
+            "draft": False,
+            "prerelease": False,
+            "make_latest": "false",
+        }
+        status, release = github_request("POST", f"https://api.github.com/repos/{repo}/releases", token, json.dumps(payload).encode("utf-8"))
+        if status not in (200, 201):
+            raise SystemExit(f"GitHub release creation failed ({status}): {release.get('message')}\nCheck that the token has 'Contents: read and write' permission for {repo}.")
+        release_url = release.get("html_url", "")
+        print(f"Created release: {release_url}")
+    else:
+        raise SystemExit(f"Could not look up release {tag} ({status}): {release.get('message')}")
     upload_url = release["upload_url"].split("{", 1)[0]
-    release_url = release.get("html_url", "")
-    print(f"Created release: {release_url}")
-    for path, name, ctype in (
+
+    uploads: list[tuple[Path, str, str]] = [
         (manifest_path, "RELEASE.json", "application/json"),
         (artifact, asset_name, CHANNEL_CONTENT_TYPE[channel]),
-    ):
+    ]
+    for extra in extra_assets or []:
+        p = Path(extra)
+        if not p.exists():
+            raise SystemExit(f"Extra asset not found: {p}")
+        uploads.append((p, p.name, "application/octet-stream"))
+
+    for path, name, ctype in uploads:
+        # Remove an older asset with the same name (from a previous run) before uploading.
+        for existing in release.get("assets", []) or []:
+            if existing.get("name") == name and existing.get("id"):
+                dstatus, _ = github_request("DELETE", f"https://api.github.com/repos/{repo}/releases/assets/{existing['id']}", token)
+                if dstatus in (200, 204, 404):
+                    print(f"Removed previous asset: {name}")
         qs = urllib.parse.urlencode({"name": name})
         data = path.read_bytes()
         status, res = github_request("POST", f"{upload_url}?{qs}", token, data, ctype, timeout=300.0)
         if status not in (200, 201):
-            raise SystemExit(f"Upload of {name} failed ({status}): {res.get('message')}\nRelease exists at {release_url}; upload the remaining asset manually.")
+            raise SystemExit(f"Upload of {name} failed ({status}): {res.get('message')}\nRelease exists at {release_url}; run the publish command again to retry.")
         print(f"Uploaded {name} ({len(data) / 1024 / 1024:.2f} MB)")
     print(f"Published {tag}: {release_url}")
 
@@ -123,7 +161,8 @@ def main() -> int:
     parser.add_argument("--repo", default=None, help="GitHub owner/repo")
     parser.add_argument("--key", default=str(ROOT / "keys" / "update_signing_key.pem"))
     parser.add_argument("--out-dir", default=str(ROOT / "dist" / "releases"))
-    parser.add_argument("--publish", action="store_true", help="create GitHub Release and upload assets")
+    parser.add_argument("--publish", action="store_true", help="create/update GitHub Release and upload assets")
+    parser.add_argument("--extra-asset", action="append", default=[], help="additional file to upload to the release (e.g. Windows installer)")
     parser.add_argument("--token", default=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
     args = parser.parse_args()
 
@@ -182,7 +221,7 @@ def main() -> int:
     if args.publish:
         if not args.token:
             raise SystemExit("GITHUB_TOKEN (or --token) is required for --publish")
-        publish(repo, args.token, channel, args.version, tag, notes, manifest_path, artifact)
+        publish(repo, args.token, channel, args.version, tag, notes, manifest_path, artifact, [Path(p) for p in args.extra_asset])
     return 0
 
 

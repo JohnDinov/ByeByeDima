@@ -103,8 +103,10 @@ src/system32_cmd/
 cd ByeByeDima_PC
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.venv\Scripts\python.exe tools\build.py
+.venv\Scripts\python.exe tools\build.py --repo <логин>/ByeByeDima   # --repo вшивает репозиторий обновлений
 ```
+
+`--repo` (или переменная `BYEBYEDIMA_REPO`) задаёт GitHub-репозиторий по умолчанию, который вшивается в `embedded_keys.py` как `DEFAULT_UPDATE_REPO`. Если в `config.json` остался плейсхолдер `OWNER/ByeByeDima`, служба автоматически использует вшитый репозиторий; явный `update.repo` в `config.json` и переменная `BYEBYEDIMA_UPDATE_REPO` имеют приоритет. Без `--repo` вшивается плейсхолдер (обновления сообщат «Репозиторий обновлений не настроен»).
 
 Результат:
 * `build_out\dist\System32_cmd.exe` (~20 МБ, onefile, GUI-подсистема);

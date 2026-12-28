@@ -13,6 +13,11 @@ ByeByeDima_Mobile/app/build/
 ByeByeDima_Mobile/.idea/
 ByeByeDima_Mobile/local.properties
 
+# Local GitHub tokens (never commit)
+github-token.txt
+github-read-token.txt
+*github*token*.txt
+
 # Signing material / local config (never commit real production keys)
 keys/
 ByeByeDima_Mobile/keystore/

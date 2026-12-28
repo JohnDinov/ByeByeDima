@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 from .config import Config, install_dir, is_frozen_exe
 from .discovery import DiscoveryResponder
-from .embedded_keys import UPDATE_PUBLIC_KEY_PEM
+from . import embedded_keys as _embedded_keys
 from .lock_manager import LockManager
 from .logging_setup import get_logger, setup_logging
 from .protocol import ApiError
@@ -48,6 +48,11 @@ from .win32.freezer import FreezeManager
 from .win32.play import PlayManager
 
 log = get_logger("app")
+
+UPDATE_PUBLIC_KEY_PEM = _embedded_keys.UPDATE_PUBLIC_KEY_PEM
+# Repository baked in at build time via `tools/build.py --repo owner/name` (or BYEBYEDIMA_REPO).
+# Existing installs whose config still has the placeholder automatically use this value.
+DEFAULT_UPDATE_REPO = getattr(_embedded_keys, "DEFAULT_UPDATE_REPO", "OWNER/ByeByeDima")
 
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{8,64}$")
 NONCE_RE = re.compile(r"^[A-Za-z0-9_.\-]{8,128}$")
@@ -454,7 +459,12 @@ class Application:
     # updates (unchanged channel logic)
     # ------------------------------------------------------------------
     def update_settings(self) -> UpdateSettings:
-        repo = os.environ.get("BYEBYEDIMA_UPDATE_REPO") or str(self.config.get("update", "repo", default="OWNER/ByeByeDima"))
+        cfg_repo = str(self.config.get("update", "repo", default="OWNER/ByeByeDima")).strip()
+        # Builds published from the release script bake in the real repository; keep it
+        # as fallback while config.json still contains the placeholder.
+        if not repo_is_configured(cfg_repo) and repo_is_configured(DEFAULT_UPDATE_REPO):
+            cfg_repo = DEFAULT_UPDATE_REPO
+        repo = os.environ.get("BYEBYEDIMA_UPDATE_REPO") or cfg_repo
         api_base = os.environ.get("BYEBYEDIMA_UPDATE_API_BASE") or str(self.config.get("update", "api_base", default="https://api.github.com"))
         return UpdateSettings(repo=repo.strip(), api_base=api_base.strip(), channel=CHANNEL_PC)
 

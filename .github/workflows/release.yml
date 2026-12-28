@@ -48,7 +48,9 @@ jobs:
           $env:UPDATE_SIGNING_KEY | Out-File -Encoding ascii keys/update_signing_key.pem
           if ($env:UPDATE_PUBLIC_KEY) { $env:UPDATE_PUBLIC_KEY | Out-File -Encoding ascii keys/update_signing_public.pem }
       - name: Build PC (3 executables, update ZIP, installer)
-        run: python ByeByeDima_PC/tools/build.py --version ${{ inputs.version }}
+        env:
+          BYEBYEDIMA_REPO: ${{ github.repository }}
+        run: python ByeByeDima_PC/tools/build.py --version ${{ inputs.version }} --repo ${{ github.repository }}
       - name: Run PC unit tests
         env:
           PYTHONPATH: ByeByeDima_PC/tests;ByeByeDima_PC/src;tools
