@@ -1,0 +1,426 @@
+"""Pure unit tests for versioning, signatures, manifests and URL allowlisting."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from system32_cmd import embedded_keys
+from system32_cmd.lock_manager import LockManager
+from system32_cmd.protocol import ApiError
+from system32_cmd.screentime import ScreenTimeTracker, build_report, resolve_period
+from system32_cmd.security import (
+    compute_pair_proof,
+    compute_ping_proof,
+    generate_recovery_code,
+    hash_secret,
+    is_newer,
+    link_secret_bytes,
+    load_update_private_key,
+    normalize_recovery_code,
+    parse_version,
+    pem_to_spki_b64,
+    sha256_file_hex,
+    short_fingerprint,
+    sign_file,
+    verify_file_signature,
+    verify_pair_proof,
+    verify_secret,
+)
+from system32_cmd.storage import Database
+from system32_cmd.updater import (
+    UpdateError,
+    UpdateSettings,
+    asset_manifest,
+    repo_is_configured,
+    url_allowed,
+)
+from system32_cmd.win32 import native as native_mod
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_version_comparison():
+    assert parse_version("1.2.3") > parse_version("1.2.2")
+    assert parse_version("1.10.0") > parse_version("1.9.9")
+    assert parse_version("2.0.0") > parse_version("1.99.99")
+    assert parse_version("1.0.0") > parse_version("1.0.0-beta.1")
+    assert is_newer("1.0.1", "1.0.0")
+    assert not is_newer("1.0.0", "1.0.0")
+    assert not is_newer("0.9.9", "1.0.0")
+    assert not is_newer("garbage", "1.0.0")
+
+
+def test_short_fingerprint():
+    assert short_fingerprint("a1b2c3d4e5f6") == "A1B2-C3D4"
+    assert short_fingerprint("A1:B2:C3:D4") == "A1B2-C3D4"
+
+
+def test_repo_configured():
+    assert repo_is_configured("octocat/ByeByeDima")
+    assert not repo_is_configured("OWNER/ByeByeDima")
+    assert not repo_is_configured("bad repo")
+    assert not repo_is_configured("")
+
+
+def test_url_allowlist():
+    prod = "https://api.github.com"
+    assert url_allowed("https://github.com/o/r/releases/download/pc-v1.0.0/x.zip", prod)
+    assert url_allowed("https://objects.githubusercontent.com/abc", prod)
+    assert not url_allowed("https://evil.example.com/x.zip", prod)
+    assert not url_allowed("http://github.com/o/r/x.zip", prod)
+    assert not url_allowed("https://github.com.evil.com/x.zip", prod)
+    assert not url_allowed("https://user:pass@github.com/x.zip", prod)
+    # local mock server only allowed when configured api_base is local
+    local = "http://127.0.0.1:8080"
+    assert url_allowed("http://127.0.0.1:8080/asset.zip", local)
+    assert not url_allowed("http://127.0.0.1:8080/asset.zip", prod)
+    assert not url_allowed("http://10.0.0.5/asset.zip", local)
+
+
+def test_sign_and_verify_file(tmp_path):
+    priv = load_update_private_key(ROOT / "keys" / "update_signing_key.pem")
+    data = tmp_path / "payload.bin"
+    data.write_bytes(b"hello update payload " * 1000)
+    sig = sign_file(priv, data)
+    pub_pem = (ROOT / "keys" / "update_signing_public.pem").read_text(encoding="ascii")
+    assert verify_file_signature(pub_pem, data, sig)
+    # Embedded key must match the release public key.
+    assert pem_to_spki_b64(embedded_keys.UPDATE_PUBLIC_KEY_PEM) == pem_to_spki_b64(pub_pem)
+    # Tampered content fails
+    data.write_bytes(b"tampered")
+    assert not verify_file_signature(pub_pem, data, sig)
+    # Garbage signature fails without raising
+    assert not verify_file_signature(pub_pem, data, "!!!notbase64!!!")
+    assert not verify_file_signature(pub_pem, data, base64.b64encode(b"x" * 70).decode())
+
+
+def _valid_manifest(tmp_path):
+    priv = load_update_private_key(ROOT / "keys" / "update_signing_key.pem")
+    payload = tmp_path / "pkg.zip"
+    payload.write_bytes(b"PK fake zip content")
+    sig = sign_file(priv, payload)
+    return {
+        "schema": 1,
+        "channel": "pc",
+        "version": "1.1.0",
+        "assets": {
+            "pc": {
+                "name": payload.name,
+                "url": "https://github.com/o/r/releases/download/pc-v1.1.0/pkg.zip",
+                "size": payload.stat().st_size,
+                "sha256": sha256_file_hex(payload),
+                "sig": sig,
+            }
+        },
+    }
+
+
+def test_asset_manifest_validation(tmp_path):
+    manifest = _valid_manifest(tmp_path)
+    asset = asset_manifest(manifest, "pc", "1.1.0")
+    assert asset["name"] == "pkg.zip"
+    bad = json.loads(json.dumps(manifest))
+    bad["channel"] = "mobile"
+    with pytest.raises(UpdateError):
+        asset_manifest(bad, "pc", "1.1.0")
+    bad = json.loads(json.dumps(manifest))
+    bad["version"] = "9.9.9"
+    with pytest.raises(UpdateError):
+        asset_manifest(bad, "pc", "1.1.0")
+    bad = json.loads(json.dumps(manifest))
+    bad["assets"]["pc"]["sha256"] = "zzz"
+    with pytest.raises(UpdateError):
+        asset_manifest(bad, "pc", "1.1.0")
+    bad = json.loads(json.dumps(manifest))
+    bad["assets"]["pc"]["size"] = -5
+    with pytest.raises(UpdateError):
+        asset_manifest(bad, "pc", "1.1.0")
+    bad = json.loads(json.dumps(manifest))
+    bad["assets"]["pc"]["sig"] = base64.b64encode(b"short").decode()
+    with pytest.raises(UpdateError):
+        asset_manifest(bad, "pc", "1.1.0")
+    bad = json.loads(json.dumps(manifest))
+    bad["schema"] = 2
+    with pytest.raises(UpdateError):
+        asset_manifest(bad, "pc", "1.1.0")
+
+
+# ---------------------------------------------------------------------------
+# v2: device-link secret, parent PIN / recovery hashing
+# ---------------------------------------------------------------------------
+
+
+def test_link_secret_and_hmac_proofs():
+    secret = link_secret_bytes()
+    assert len(secret) == 32
+    fp = "ab" * 32
+    ping = compute_ping_proof("nonce12345", fp, "pc-1")
+    assert re.fullmatch(r"[0-9a-f]{64}", ping)
+    assert ping == compute_ping_proof("nonce12345", fp.upper(), "pc-1")
+    assert ping != compute_ping_proof("nonce54321", fp, "pc-1")
+    assert ping != compute_ping_proof("nonce12345", fp, "pc-2")
+    pair = compute_pair_proof("device-1", "pc-1", fp, "pnonce12345")
+    assert verify_pair_proof("device-1", "pc-1", fp, "pnonce12345", pair)
+    assert verify_pair_proof("device-1", "pc-1", fp, "pnonce12345", pair.upper())
+    assert not verify_pair_proof("device-2", "pc-1", fp, "pnonce12345", pair)
+    assert not verify_pair_proof("device-1", "pc-1", fp, "pnonce12345", "0" * 64)
+    assert not verify_pair_proof("device-1", "pc-1", fp, "pnonce12345", "")
+
+
+def test_pin_hash_and_recovery_code():
+    salt, digest = hash_secret("1234")
+    assert len(bytes.fromhex(salt)) == 16 and len(bytes.fromhex(digest)) == 32
+    assert verify_secret("1234", salt, digest)
+    assert not verify_secret("4321", salt, digest)
+    salt2, digest2 = hash_secret("1234")
+    assert salt2 != salt and digest2 != digest
+    code = generate_recovery_code()
+    assert re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}", code)
+    assert normalize_recovery_code(code.lower().replace("-", " ")) == code.replace("-", "")
+
+
+# ---------------------------------------------------------------------------
+# v2: freezer single-flight guard
+# ---------------------------------------------------------------------------
+
+
+def test_freezer_single_flight_guard():
+    from system32_cmd.win32.freezer import FreezeManager, FrozenRecord
+
+    fm = FreezeManager()
+    rec = FrozenRecord(
+        app_id="demoapp", name="Demo", exe="demo.exe", exe_path="c:\\demo.exe",
+        exe_paths={"c:\\demo.exe"}, exe_names={"demo.exe"}, icon_b64=None,
+        title="Demo", company="", memory_mb=1, frozen_at="", frozen_epoch=time.time(),
+    )
+    fm._frozen["demoapp"] = rec
+    fm._busy.add("demoapp")
+    with pytest.raises(ApiError) as e1:
+        fm.unfreeze("demoapp")
+    assert e1.value.code == "operation_in_progress" and e1.value.status == 409
+    # Freeze of a different app that is already being processed is rejected as well.
+    fm._busy.add("otherapp")
+    with pytest.raises(ApiError) as e2:
+        fm.freeze("otherapp")
+    assert e2.value.code == "operation_in_progress" and e2.value.status == 409
+    fm._busy.discard("otherapp")
+    fm._busy.discard("demoapp")
+    rec.suspended.clear()
+    changed, released = fm.unfreeze("demoapp")
+    assert changed is True and released is rec
+    assert "demoapp" not in fm._frozen
+
+
+# ---------------------------------------------------------------------------
+# v2: screen-time classification and aggregation (deterministic)
+# ---------------------------------------------------------------------------
+
+
+def test_screentime_tracker_classification_and_report(tmp_path, monkeypatch):
+    db = Database(tmp_path / "data.db")
+    db.upsert_app("demoapp", "Demo App", "demo.exe", "C:\\demo.exe", None)
+    idle = {"value": 0.0}
+    locked = {"value": False}
+    fg = {"hwnd": 100}
+    monkeypatch.setattr(native_mod, "is_workstation_locked", lambda: locked["value"])
+    monkeypatch.setattr(native_mod, "get_idle_seconds", lambda: idle["value"])
+    monkeypatch.setattr(native_mod, "foreground_window", lambda: fg["hwnd"])
+    monkeypatch.setattr(native_mod, "window_pid", lambda hwnd: 123 if hwnd == 100 else 999)
+    monkeypatch.setattr(native_mod, "list_processes", lambda: [])
+
+    tracker = ScreenTimeTracker(db, is_locked=lambda: locked["value"], idle_threshold_sec=60.0)
+    tracker._pid_group = {123: "demoapp"}
+    tracker._last_scan = 10**12  # skip real app enumeration
+    base = 1_700_000_000.0
+
+    tracker._tick(base)            # app
+    tracker._tick(base + 10.0)     # app -> flushed 10 s, new start
+    idle["value"] = 100.0
+    tracker._tick(base + 12.0)     # app 2 s more, switch to idle
+    tracker._tick(base + 17.0)     # idle (not flushed yet)
+    locked["value"] = True
+    tracker._tick(base + 22.0)     # idle 10 s persisted, switch to locked
+    locked["value"] = False
+    idle["value"] = 0.0
+    fg["hwnd"] = 200                # an untracked foreground window -> shell
+    tracker._tick(base + 28.0)     # locked 6 s (excluded), switch to shell
+    tracker._tick(base + 33.0)     # shell (not flushed yet)
+    tracker._tick(base + 41.0)     # shell 13 s flushed
+    tracker._seg_kind = None       # prevent stop() from writing a real-time segment
+    db.close()
+
+    db = Database(tmp_path / "data.db")
+    rep = build_report(db, "custom", from_ts=base, to_ts=base + 41.0, now=base + 1000.0)
+    s = rep["summary"]
+    assert s["app_seconds"] == 12, s
+    assert s["idle_seconds"] == 10, s
+    assert s["active_seconds"] == 25, s
+    assert s["total_seconds"] == 35, s
+    assert s["locked_seconds"] == 6, s
+    assert s["top_app"]["id"] == "demoapp" and s["top_app"]["name"] == "Demo App"
+    assert rep["apps"][0]["seconds"] == 12 and rep["apps"][0]["percent"] == 100.0
+    assert rep["charts"]["weekly"] and len(rep["charts"]["weekly"]) == 8
+    assert len(rep["charts"]["monthly"]) == 6
+    assert len(rep["charts"]["yearly"]) == 5
+    assert isinstance(rep["charts"]["series"], list) and len(rep["charts"]["series"]) >= 1
+
+    # All named periods resolve to sane ranges and reports build.
+    now = time.time()
+    for period in ("today", "yesterday", "7d", "30d", "this_month", "last_month", "this_year", "last_year"):
+        start, end, has_prev = resolve_period(period, now)
+        assert end > start >= 0 and has_prev, period
+        r = build_report(db, period, now=now)
+        assert r["period"] == period and "summary" in r and "apps" in r and "charts" in r
+    r_all = build_report(db, "all", now=now)
+    assert r_all["summary"]["total_seconds"] >= 0
+    db.close()
+
+
+# ---------------------------------------------------------------------------
+# v2: ByeByeDima Lock state machine (without UI process)
+# ---------------------------------------------------------------------------
+
+
+def test_lock_manager_state_machine_unit(tmp_path):
+    db = Database(tmp_path / "data.db")
+    cfg = SimpleNamespace(data_dir=tmp_path)
+    lm = LockManager(cfg, db, test_mode=True)
+    try:
+        code = lm.recovery_code
+        assert re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}", code)
+        assert (tmp_path / "RECOVERY.txt").exists()
+        assert lm.get_state()["state"] == "idle" and lm.get_state()["locked"] is False
+
+        # Validation
+        for args, code_name in [
+            ((0, 1, "1234"), "invalid_schedule"),
+            ((0, 90000, "1234"), "invalid_schedule"),
+            ((-1, 60, "1234"), "invalid_schedule"),
+            ((0, 60, "12"), "invalid_pin"),
+            ((0, 60, "12ab"), "invalid_pin"),
+            (("x", 60, "1234"), "invalid_request"),
+        ]:
+            with pytest.raises(ApiError) as ei:
+                lm.schedule(*args)
+            assert ei.value.code == code_name, (args, ei.value.code)
+
+        # Immediate lock, wrong PIN, correct PIN.
+        st = lm.schedule(0, 60, "1234")
+        assert st["state"] == "locked" and st["locked"] is True and st["pin_len"] == 4
+        assert 0 < st["remaining_sec"] <= 60
+        wrong = lm.unlock_with_secret("9999")
+        assert wrong == {"ok": False, "error": "wrong_secret", "attempts_left": 4}
+        empty = lm.unlock_with_secret("")
+        assert empty["error"] == "wrong_secret"
+        ok = lm.unlock_with_secret("1234")
+        assert ok["ok"] is True and ok["method"] == "pin"
+        assert lm.get_state()["state"] == "finished" and lm.get_state()["reason"] == "unlocked_pin"
+        # Scheduling again works because the lock is finished.
+
+        # Recovery code unlock (normalized input).
+        lm.schedule(0, 60, "246810")
+        rec = lm.unlock_with_secret(" " + code.lower().replace("-", " ") + " ")
+        assert rec["ok"] is True and rec["method"] == "recovery"
+        assert lm.get_state()["reason"] == "unlocked_recovery"
+
+        # Five wrong attempts -> temporary lockout.
+        lm.schedule(0, 60, "1234")
+        for _ in range(4):
+            assert lm.unlock_with_secret("0000")["error"] == "wrong_secret"
+        blocked = lm.unlock_with_secret("0000")
+        assert blocked["error"] == "locked_out" and blocked["retry_in"] >= 1
+        assert lm.unlock_with_secret("1234")["error"] == "locked_out"  # even correct PIN is refused
+        lm._pin_blocked_until = 0.0
+        assert lm.unlock_with_secret("1234")["ok"] is True
+
+        # Scheduled (future) lock + cancel.
+        st = lm.schedule(600, 120, "4321")
+        assert st["state"] == "scheduled" and abs(st["until_start_sec"] - 600) < 3
+        cancelled = lm.cancel("cancelled_by_phone")
+        assert cancelled["state"] == "cancelled" and cancelled["locked"] is False
+        # Replacing an existing schedule is allowed.
+        lm.schedule(600, 120, "4321")
+        st2 = lm.schedule(0, 300, "5555")
+        assert st2["state"] == "locked" and st2["pin_len"] == 4
+        # Emergency unlock.
+        em = lm.emergency_unlock()
+        assert em["state"] == "finished" and em["reason"] == "emergency_owner"
+        assert lm.chat_ttl() == 120.0
+    finally:
+        db.close()
+
+
+def test_lock_persistence_across_restart_unit(tmp_path):
+    db = Database(tmp_path / "data.db")
+    cfg = SimpleNamespace(data_dir=tmp_path)
+    now = time.time()
+    # A scheduled lock whose start time passed while the PC was off must resume as LOCKED.
+    db.kv_set("lock_state", {
+        "schedule_id": "s1", "state": "scheduled", "start_at": now - 10, "end_at": now + 600,
+        "created_at": now - 700, "updated_at": now - 700, "pin_salt": "00" * 16, "pin_hash": "00" * 32,
+        "pin_iter": 120000, "pin_len": 4, "reason": None,
+    })
+    lm = LockManager(cfg, db, test_mode=True)
+    st = lm.get_state()
+    assert st["state"] == "locked" and st["locked"] is True and st["schedule_id"] == "s1"
+    # Expired scheduled lock -> finished on load.
+    db.kv_set("lock_state", {
+        "schedule_id": "s2", "state": "scheduled", "start_at": now - 100, "end_at": now - 5,
+        "created_at": now - 700, "updated_at": now - 700, "pin_salt": "00" * 16, "pin_hash": "00" * 32,
+        "pin_iter": 120000, "pin_len": 4, "reason": None,
+    })
+    lm2 = LockManager(cfg, db, test_mode=True)
+    assert lm2.get_state()["state"] == "finished" and lm2.get_state()["reason"] == "finished"
+    # Expired active lock -> finished on load.
+    db.kv_set("lock_state", {
+        "schedule_id": "s3", "state": "locked", "start_at": now - 700, "end_at": now - 1,
+        "created_at": now - 800, "updated_at": now - 700, "pin_salt": "00" * 16, "pin_hash": "00" * 32,
+        "pin_iter": 120000, "pin_len": 4, "reason": None,
+    })
+    lm3 = LockManager(cfg, db, test_mode=True)
+    assert lm3.get_state()["state"] == "finished"
+    # Still-future scheduled lock stays scheduled across restart.
+    db.kv_set("lock_state", {
+        "schedule_id": "s4", "state": "scheduled", "start_at": now + 600, "end_at": now + 1200,
+        "created_at": now, "updated_at": now, "pin_salt": "00" * 16, "pin_hash": "00" * 32,
+        "pin_iter": 120000, "pin_len": 4, "reason": None,
+    })
+    lm4 = LockManager(cfg, db, test_mode=True)
+    st4 = lm4.get_state()
+    assert st4["state"] == "scheduled" and st4["until_start_sec"] > 500
+    db.close()
+
+
+def test_chat_message_placement_is_non_overlapping_and_avoids_keypad():
+    from system32_cmd.lock_ui import MessageManager
+
+    mm = object.__new__(MessageManager)
+    mm.vw, mm.vh, mm._pad = 1920, 1080, 30
+    mm.active = {}
+    keypad_avoid = [(960 - 190, 480, 380, 400)]
+    mm.avoid_rects_fn = lambda: keypad_avoid
+    placed = []
+    for i in range(10):
+        w = 660 + (i % 3) * 5
+        h = 172
+        pos = mm._choose_position(w, h)
+        assert pos is not None, f"message {i} deferred despite free screen space"
+        x, y = pos
+        assert 30 <= x and x + w <= 1890 and 30 <= y and y + h <= 1050, (x, y, w, h)
+        # Avoids keypad region.
+        assert not (x < 960 + 190 and x + w > 960 - 190 and y < 880 and y + h > 480), (x, y, w, h)
+        for px, py, pw, ph in placed:
+            assert not (x < px + pw and x + w > px and y < py + ph and y + h > py), ((x, y, w, h), (px, py, pw, ph))
+        placed.append((x, y, w, h))
+        mm.active[str(i)] = SimpleNamespace(x=x, y=y, w=w, h=h)
+    # Both anchored columns (left-aligned and right-aligned) are used for a scattered look.
+    sides = {("left" if x == 30 else "right") for x, _, _, _ in placed}
+    assert sides == {"left", "right"}, placed
+    assert all(x == 30 or x + w == 1890 for x, _, w, _ in placed), placed

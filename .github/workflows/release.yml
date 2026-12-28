@@ -1,0 +1,109 @@
+name: Build and publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        required: true
+        type: choice
+        options: [pc, mobile]
+      version:
+        description: "SemVer version (e.g. 2.0.0)"
+        required: true
+        type: string
+      notes:
+        description: "Release notes"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  pc:
+    if: ${{ inputs.channel == 'pc' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Install build dependencies
+        run: python -m pip install -r ByeByeDima_PC/requirements-build.txt
+      - name: Restore signing keys and device-link secret
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY_PEM }}
+          LINK_SECRET_B64: ${{ secrets.LINK_SECRET_B64 }}
+        run: |
+          if (-not $env:LINK_SECRET_B64) { throw "Repository secret LINK_SECRET_B64 is required (32 random bytes, base64)" }
+          if (-not $env:UPDATE_SIGNING_KEY) { throw "Repository secret UPDATE_SIGNING_KEY is required" }
+          New-Item -ItemType Directory -Force keys | Out-Null
+          [IO.File]::WriteAllText("keys/link_secret.txt", $env:LINK_SECRET_B64.Trim() + "`n")
+          $env:UPDATE_SIGNING_KEY | Out-File -Encoding ascii keys/update_signing_key.pem
+          if ($env:UPDATE_PUBLIC_KEY) { $env:UPDATE_PUBLIC_KEY | Out-File -Encoding ascii keys/update_signing_public.pem }
+      - name: Build PC (3 executables, update ZIP, installer)
+        run: python ByeByeDima_PC/tools/build.py --version ${{ inputs.version }}
+      - name: Run PC unit tests
+        env:
+          PYTHONPATH: ByeByeDima_PC/tests;ByeByeDima_PC/src;tools
+        run: python -m pip install pytest && python -m pytest ByeByeDima_PC/tests/test_unit.py -q
+      - name: Sign manifest and publish GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BYEBYEDIMA_REPO: ${{ github.repository }}
+        run: >
+          python tools/make_release.py pc --version ${{ inputs.version }}
+          --artifact ByeByeDima_PC/build_out/dist/ByeByeDima_PC-${{ inputs.version }}-win64.zip
+          --notes "${{ inputs.notes }}" --publish
+
+  mobile:
+    if: ${{ inputs.channel == 'mobile' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install build dependencies
+        run: python -m pip install -r ByeByeDima_PC/requirements.txt
+      - name: Restore signing material and device-link secret
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY_PEM }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          LINK_SECRET_B64: ${{ secrets.LINK_SECRET_B64 }}
+        run: |
+          set -e
+          test -n "$LINK_SECRET_B64" || { echo "Repository secret LINK_SECRET_B64 is required"; exit 1; }
+          mkdir -p keys ByeByeDima_Mobile/keystore
+          printf '%s\n' "$UPDATE_PUBLIC_KEY" > keys/update_signing_public.pem
+          printf '%s\n' "$LINK_SECRET_B64" > keys/link_secret.txt
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ByeByeDima_Mobile/keystore/byebyedima-release.jks
+          cat > ByeByeDima_Mobile/keystore.properties <<EOF
+          storeFile=keystore/byebyedima-release.jks
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          EOF
+      - name: Build signed release APK
+        env:
+          BYEBYEDIMA_REPO: ${{ github.repository }}
+        run: python ByeByeDima_Mobile/tools/build.py --version ${{ inputs.version }}
+      - name: Sign manifest and publish GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BYEBYEDIMA_REPO: ${{ github.repository }}
+        run: >
+          python tools/make_release.py mobile --version ${{ inputs.version }}
+          --artifact dist/ByeByeDima_Mobile_${{ inputs.version }}.apk
+          --notes "${{ inputs.notes }}" --publish
