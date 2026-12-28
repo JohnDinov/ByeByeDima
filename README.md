@@ -130,7 +130,7 @@ $exe = "$env:LOCALAPPDATA\Programs\System32_cmd\System32_cmd.exe"
 
 **Публикация:** `publish_to_github.bat` (или `tools/publish_github.py`) — пересобирает ПК (`3 exe + zip + установщик`) и Android release APK с вшитым реальным репозиторием, коммитит изменения, ставит тег `v<версия>`, пушит `main` и тег, подписывает `RELEASE.json` и создаёт/обновляет релизы `pc-v<версия>` и `mobile-v<версия>` (zip + установщик + `RELEASE.json`; APK + `RELEASE.json`). Токен берётся из `GITHUB_TOKEN`, `gh auth`, `github-token.txt` / `github-read-token.txt` (gitignored) или скрытого ввода; повторный запуск идемпотентен.
 
-Статус: репозиторий **публичный** — `https://github.com/JohnDinov/ByeByeDima`; релизы `pc-v2.0.0` и `mobile-v2.0.0` опубликованы ранее, релиз `2.1.0` публикуется этим пайплайном.
+Статус: репозиторий **публичный** — `https://github.com/JohnDinov/ByeByeDima`; релизы `pc-v2.0.0` и `mobile-v2.0.0` опубликованы ранее, релиз `2.1.0` опубликован (`pc-v2.1.0`, `mobile-v2.1.0`).
 
 Dev-утилиты (не входят в поставку): `tools/mock_release_server.py`, `tools/e2e_pc_host.py`, `tools/emulator_ctl.py`, `tools/ui_auto.py`, `tools/FakeSteamMock.cs`, `tools/make_release.py`, `tools/gen_update_keys.py`, `tools/make_stickers.py`, `tools/installer_e2e.py`, `tools/build_android_all.ps1`, `tools/github_net.py` (TLS-fallback для `api.github.com`, если системный DNS возвращает недоступный IP).
 
@@ -204,6 +204,7 @@ cd ByeByeDima_PC
 | `redesign_screentime.png` | «Экранное время»: сводка, кольцо активности, графики |
 | `redesign_update.png` | «Обновления»: проверка телефона и ПК (2.1.0 актуальна) |
 | `redesign_connect_sheet.png` | Лист подключения: поиск в Wi-Fi, ручной IP |
+| `redesign_release_home.png` | Финальный опубликованный release APK 2.1.0: автосопряжение, версия 2.1.0, бейдж обновления ПК |
 
 ### 7.3. Особенности тестовой среды
 
