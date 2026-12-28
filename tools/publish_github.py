@@ -112,8 +112,8 @@ def api(method: str, url: str, token: str | None = None, payload: dict | None = 
 def prompt_token() -> str:
     say("")
     say("Нужен GitHub Personal Access Token:")
-    say("  • Classic token: scope 'repo' (https://github.com/settings/tokens)")
-    say("  • Fine-grained token: доступ к репозиторию с правом Contents: Read and write")
+    say("  • Classic token: scope 'repo' и 'workflow' (https://github.com/settings/tokens)")
+    say("  • Fine-grained token: Contents: Read and write + Workflows: Read and write")
     say("  (если репозитория ещё нет — также право создавать репозитории / Administration).")
     say("Токен не сохраняется на диск и не попадает в git config (можно также положить его в github-token.txt).")
     if not sys.stdin.isatty():
@@ -188,8 +188,8 @@ def main() -> int:
         if status == 401:
             hint = (
                 "\nТокен недействителен или истёк. Создайте новый Personal Access Token на GitHub "
-                "(classic со scope 'repo' или fine-grained с Contents: Read and write) и замените им "
-                "github-token.txt либо введите при запуске publish_to_github.bat."
+                "(classic со scope 'repo' и 'workflow' или fine-grained с Contents: Read and write "
+                "и Workflows: Read and write) и замените им github-token.txt либо введите при запуске publish_to_github.bat."
             )
         raise SystemExit(f"GitHub отклонил токен (HTTP {status}): {user.get('message')}{hint}")
     login = str(user.get("login") or "")
@@ -308,7 +308,8 @@ def main() -> int:
         raise SystemExit(
             "git push не удался. Если репозиторий не пустой и содержит другие коммиты, выполните\n"
             "  git pull --rebase origin main\n"
-            "и запустите publish_to_github.bat снова. Если проблема в правах — проверьте права токена (Contents: read and write)."
+            "и запустите publish_to_github.bat снова. Если проблема в правах — проверьте, что у токена есть\n"
+            "права Contents: Read and write и Workflows: Read and write (classic: scopes 'repo' и 'workflow')."
         )
     push_tag = git("push", "--force", "origin", f"refs/tags/v{version}", check=False, env=push_env)
     if push_tag.returncode != 0:
