@@ -1,4 +1,4 @@
-"""Persistent configuration and filesystem layout for System32_cmd."""
+"""Persistent configuration and filesystem layout for WinSysHost."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import threading
 import uuid
 from pathlib import Path
 from typing import Any
+
+from .version import DATA_DIR_NAME
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "port": 47822,
@@ -50,7 +52,7 @@ def default_data_dir() -> Path:
     if override:
         return Path(override).expanduser().resolve()
     local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(local) / "System32_cmd"
+    return Path(local) / DATA_DIR_NAME
 
 
 class Config:
@@ -126,6 +128,17 @@ class Config:
         return int(
             os.environ.get("BYEBYEDIMA_DISCOVERY_PORT") or self.get("discovery_port", default=47821)
         )
+
+    @property
+    def bind_host(self) -> str:
+        return (
+            os.environ.get("BYEBYEDIMA_BIND_HOST", "").strip()
+            or str(self.get("bind_host", default="0.0.0.0"))
+        )
+
+    @property
+    def discovery_host(self) -> str:
+        return os.environ.get("BYEBYEDIMA_DISCOVERY_HOST", "").strip() or "0.0.0.0"
 
     @property
     def test_mode(self) -> bool:

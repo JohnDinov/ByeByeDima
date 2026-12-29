@@ -1,4 +1,4 @@
-"""Server lifecycle for System32_cmd and CLI command dispatch."""
+"""Server lifecycle for WinSysHost and CLI command dispatch."""
 
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import autostart
+from . import guardian, migration, persistence
 from .api_server import ApiServer, ControlServer
 from .application import Application
-from .config import Config
+from .config import Config, install_dir, is_frozen_exe
 from .logging_setup import get_logger, setup_logging
 from .security import utc_now_iso
-from .version import API_VERSION, APP_NAME, APP_VERSION
+from .version import API_VERSION, APP_NAME, APP_VERSION, LEGACY_UI_EXE, SERVICE_EXE, UI_EXE
 from .win32 import native
 
 _console_attached = False
@@ -149,12 +149,49 @@ def cmd_status(config: Config) -> int:
     return 0 if status == 200 else 1
 
 
-def cmd_uninstall(config: Config, purge: bool) -> int:
+def _autostart_exe() -> Path:
+    if is_frozen_exe():
+        return Path(sys.executable).resolve()
+    cand = install_dir() / "build_out" / "dist" / SERVICE_EXE
+    if cand.exists():
+        return cand
+    return Path(sys.executable).resolve()
+
+
+def _delete_uninstall_registry() -> None:
+    try:
+        import winreg
+
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, migration.UNINSTALL_KEY)
+    except OSError:
+        pass
+
+
+def _schedule_install_dir_removal(install: Path) -> None:
+    try:
+        import subprocess
+
+        exe = Path(sys.executable).resolve() if is_frozen_exe() else (install / SERVICE_EXE)
+        cmd = f'ping -n 3 127.0.0.1 >nul & del /f /q "{exe}" & rmdir /s /q "{install}"'
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen(["cmd.exe", "/c", cmd], creationflags=flags, close_fds=True)
+    except Exception:
+        pass
+
+
+def cmd_uninstall(config: Config, purge: bool, remove_files: bool = False) -> int:
+    if not config.test_mode:
+        persistence.write_pause_marker(config.data_dir, hold=True, reason="uninstall")
     res = stop_running(config, timeout=15.0, reason="uninstall")
     if not res.get("stopped"):
-        cli_print(json.dumps({"ok": False, "error": "Could not stop System32_cmd", **res}, ensure_ascii=False))
+        cli_print(json.dumps({"ok": False, "error": "Could not stop WinSysHost", **res}, ensure_ascii=False))
         return 1
-    autostart.set_autostart(False)
+    try:
+        persistence.stop_guard(config.data_dir)
+    except Exception:
+        pass
+    persistence.remove_autostart()
+    config.set(False, "autostart")
     removed_data = False
     if purge:
         import shutil
@@ -167,6 +204,9 @@ def cmd_uninstall(config: Config, purge: bool) -> int:
                 break
             except OSError:
                 time.sleep(0.3)
+    if remove_files:
+        _delete_uninstall_registry()
+        _schedule_install_dir_removal(install_dir())
     cli_print(json.dumps({"ok": True, "autostart_removed": True, "data_removed": removed_data}))
     return 0
 
@@ -174,9 +214,19 @@ def cmd_uninstall(config: Config, purge: bool) -> int:
 def cmd_set_autostart(enabled: bool) -> int:
     config = Config()
     config.set(bool(enabled), "autostart")
-    ok = autostart.set_autostart(enabled)
-    cli_print(json.dumps({"ok": ok, "autostart": bool(enabled)}))
-    return 0 if ok else 1
+    if enabled:
+        res = persistence.ensure_autostart(_autostart_exe())
+        ok = bool(res.get("run"))
+        cli_print(json.dumps({"ok": ok, "autostart": True, "entries": res}, ensure_ascii=False))
+        return 0 if ok else 1
+    persistence.remove_autostart()
+    try:
+        # Keep the current session protected, but stop repairing autostart.
+        persistence.clear_pause_marker(config.data_dir)
+    except Exception:
+        pass
+    cli_print(json.dumps({"ok": True, "autostart": False}))
+    return 0
 
 
 def cmd_emergency_unlock(config: Config) -> int:
@@ -208,7 +258,7 @@ def cmd_emergency_unlock(config: Config) -> int:
     native.set_taskbar_visible(True)
     for p in native.list_processes():
         try:
-            if p.exe_name.lower() == "system32_cmd_lock.exe":
+            if p.exe_name.lower() in {UI_EXE.lower(), LEGACY_UI_EXE.lower()}:
                 native.terminate_process(p.pid)
         except Exception:
             pass
@@ -242,7 +292,7 @@ class _ConsoleCtrl:
         return 1
 
 
-def _write_runtime(config: Config, control_port: int, control_token: str, tls_fp: str, started_at: float) -> None:
+def _write_runtime(config: Config, control_port: int, control_token: str, tls_fp: str, started_at: float) -> dict:
     payload = {
         "pid": os.getpid(),
         "port": control_port,
@@ -258,6 +308,14 @@ def _write_runtime(config: Config, control_port: int, control_token: str, tls_fp
     tmp = config.runtime_path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     os.replace(tmp, config.runtime_path)
+    return payload
+
+
+def _service_exe() -> Path:
+    if is_frozen_exe():
+        return Path(sys.executable).resolve()
+    cand = install_dir() / "build_out" / "dist" / SERVICE_EXE
+    return cand if cand.exists() else Path(sys.executable).resolve()
 
 
 def _remove_own_runtime(config: Config) -> None:
@@ -270,7 +328,15 @@ def _remove_own_runtime(config: Config) -> None:
 
 
 def run_server() -> int:
+    if migration.migrate_before_server():
+        return 0
     config = Config()
+    if os.environ.pop("BYEBYEDIMA_INSTALL_NO_AUTOSTART", "") == "1":
+        config.set(False, "autostart")
+        try:
+            persistence.remove_autostart()
+        except Exception:
+            pass
     console = (sys.stderr is not None) and bool(os.environ.get("BYEBYEDIMA_CONSOLE_LOG"))
     log = setup_logging(config.log_dir, level=os.environ.get("BYEBYEDIMA_LOG_LEVEL", "INFO"), console=console)
     mutex = None
@@ -279,29 +345,37 @@ def run_server() -> int:
 
         # One instance per data directory (separate data dirs are used by tests/portable setups).
         scope = hashlib.sha1(str(config.data_dir).lower().encode("utf-8")).hexdigest()[:16]
-        mutex = native.acquire_single_instance_mutex(f"Local\\System32_cmd_{scope}")
+        mutex = native.acquire_single_instance_mutex(f"Local\\WinSysHost_{scope}")
     except Exception as exc:
         log.error("Could not create single-instance mutex: %s", exc)
         return 1
     if mutex is None:
-        log.info("Another System32_cmd instance is already running; exiting")
+        log.info("Another WinSysHost instance is already running; exiting")
         return 0
 
     app: Optional[Application] = None
     api: Optional[ApiServer] = None
     control: Optional[ControlServer] = None
     shutdown_watcher: Optional[native.ShutdownWatcher] = None
+    supervisor: Optional[guardian.GuardSupervisor] = None
     started_at = time.time()
     try:
         log.info("=== %s %s starting (pid=%d, test_mode=%s) ===", APP_NAME, APP_VERSION, os.getpid(), config.test_mode)
         app = Application(config)
-        api = ApiServer(app, str(config.get("bind_host", default="0.0.0.0")), config.port)
+        api = ApiServer(app, config.bind_host, config.port)
         api.start()
         control_token = secrets.token_urlsafe(32)
         control = ControlServer(app, control_token)
         control.start()
-        _write_runtime(config, control.port, control_token, app.tls_fp, started_at)
+        runtime_payload = _write_runtime(config, control.port, control_token, app.tls_fp, started_at)
+        legacy_mirror = os.environ.get(migration.LEGACY_DATA_DIR_ENV, "").strip()
+        migration_mode = os.environ.get(migration.MIGRATION_MODE_ENV, "").strip()
+        if legacy_mirror and migration_mode == "update":
+            migration.write_runtime_mirror(Path(legacy_mirror), runtime_payload)
+        migration.start_post_migration_cleanup(config)
         app.start()
+        supervisor = guardian.GuardSupervisor(config, _service_exe(), install_dir(), config.test_mode)
+        supervisor.start()
 
         def on_query_end() -> None:
             try:
@@ -335,10 +409,16 @@ def run_server() -> int:
         log.exception("Fatal error in server")
         return 1
     finally:
+        try:
+            if supervisor is not None:
+                reason = getattr(app, "_stop_reason", "") if app is not None else ""
+                supervisor.prepare_service_stop(reason or "shutdown")
+        except Exception:
+            log.exception("Guard supervisor stop error")
         # Important: release the lock UI *before* stopping the control/API servers.
         # The lock UI polls the control channel and exits when the lock is released;
         # if the server vanished first, it would treat that as a crash and try to
-        # restart System32_cmd.exe.
+        # restart WinSysHost.exe.
         try:
             if app is not None:
                 app.shutdown()

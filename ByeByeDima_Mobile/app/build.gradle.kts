@@ -41,7 +41,7 @@ if (linkSecretB64.isEmpty()) {
 
 val appVersionName = (project.findProperty("appVersionName") as String?)
     ?: System.getenv("BYEBYEDIMA_MOBILE_VERSION")
-    ?: "2.2.0"
+    ?: "2.3.0"
 
 fun semverToCode(v: String): Int {
     val m = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)").find(v) ?: return 1

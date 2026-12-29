@@ -346,7 +346,14 @@ class PcApiClient(
             val o = arr.optJSONObject(i) ?: continue
             val id = o.str("id")
             if (id.isBlank()) continue
-            out.add(ScreamerInfo(id = id, name = o.str("name").ifEmpty { id }, durationSec = o.optDouble("duration_sec", 3.5)))
+            out.add(
+                ScreamerInfo(
+                    id = id,
+                    name = o.str("name").ifEmpty { id },
+                    durationSec = o.optDouble("duration_sec", 3.5),
+                    source = o.str("source").ifEmpty { "generated" },
+                )
+            )
         }
         return out
     }

@@ -1,11 +1,11 @@
-"""ByeByeDima screamer pack: 12 scary variants, PC volume to max, fullscreen flash.
+"""ByeByeDima screamer pack: 24 scary variants (12 generated + 12 internet CC0/PD), PC volume to max, fullscreen flash.
 
 Service side (no GUI imports here):
   * SCREAMERS          — shared metadata (id, name, duration)
-  * ScreamerManager    — spawns System32_cmd_lock.exe --mode screamer --id <id>,
+  * ScreamerManager    — spawns WinSysHostUI.exe --mode screamer --id <id>,
                          stops a previous screamer before starting a new one.
 
-UI side (executed by System32_cmd_lock.exe in a separate process):
+UI side (executed by WinSysHostUI.exe in a separate process):
   * run_screamer_ui()  — turns the default audio endpoint to 100% / unmuted, plays
                          the synthesized WAV scream and shows a flashing, shaking,
                          zooming fullscreen image, then restores the volume and exits
@@ -29,18 +29,32 @@ from .logging_setup import get_logger
 log = get_logger("screamer")
 
 SCREAMERS: tuple[dict[str, Any], ...] = (
-    {"id": "red_eyes", "name": "Красные глаза", "duration_sec": 3.4},
-    {"id": "grin", "name": "Улыбка", "duration_sec": 3.6},
-    {"id": "skull", "name": "Череп", "duration_sec": 3.2},
-    {"id": "ghost", "name": "Призрак", "duration_sec": 3.8},
-    {"id": "doll", "name": "Кукла", "duration_sec": 3.5},
-    {"id": "clown", "name": "Клоун", "duration_sec": 3.3},
-    {"id": "static", "name": "Помехи", "duration_sec": 2.9},
-    {"id": "maw", "name": "Пасть", "duration_sec": 3.7},
-    {"id": "shadow", "name": "Тень", "duration_sec": 4.0},
-    {"id": "glitch", "name": "Глитч", "duration_sec": 2.8},
-    {"id": "banshee", "name": "Банши", "duration_sec": 4.1},
-    {"id": "abyss", "name": "Бездна", "duration_sec": 3.9},
+    # 12 procedurally generated variants (tools/make_screamers.py + tools/scream_synth.py)
+    {"id": "red_eyes", "name": "Красные глаза", "duration_sec": 3.4, "source": "generated"},
+    {"id": "grin", "name": "Улыбка", "duration_sec": 3.6, "source": "generated"},
+    {"id": "skull", "name": "Череп", "duration_sec": 3.2, "source": "generated"},
+    {"id": "ghost", "name": "Призрак", "duration_sec": 3.8, "source": "generated"},
+    {"id": "doll", "name": "Кукла", "duration_sec": 3.5, "source": "generated"},
+    {"id": "clown", "name": "Клоун", "duration_sec": 3.3, "source": "generated"},
+    {"id": "static", "name": "Помехи", "duration_sec": 2.9, "source": "generated"},
+    {"id": "maw", "name": "Пасть", "duration_sec": 3.7, "source": "generated"},
+    {"id": "shadow", "name": "Тень", "duration_sec": 4.0, "source": "generated"},
+    {"id": "glitch", "name": "Глитч", "duration_sec": 2.8, "source": "generated"},
+    {"id": "banshee", "name": "Банши", "duration_sec": 4.1, "source": "generated"},
+    {"id": "abyss", "name": "Бездна", "duration_sec": 3.9, "source": "generated"},
+    # 12 downloaded public-domain / CC0 variants (tools/fetch_internet_screamers.py)
+    {"id": "net_orlok", "name": "Носферату", "duration_sec": 3.9, "source": "internet"},
+    {"id": "net_phantom", "name": "Призрак оперы", "duration_sec": 3.8, "source": "internet"},
+    {"id": "net_caligari", "name": "Чезаре", "duration_sec": 3.8, "source": "internet"},
+    {"id": "net_haxan", "name": "Ведьма", "duration_sec": 3.9, "source": "internet"},
+    {"id": "net_scream", "name": "Крик", "duration_sec": 4.0, "source": "internet"},
+    {"id": "net_ghost_photo", "name": "Призрак на фото", "duration_sec": 3.4, "source": "internet"},
+    {"id": "net_goya", "name": "Сон разума", "duration_sec": 3.8, "source": "internet"},
+    {"id": "net_nightmare", "name": "Кошмар", "duration_sec": 4.2, "source": "internet"},
+    {"id": "net_demon", "name": "Демон", "duration_sec": 4.0, "source": "internet"},
+    {"id": "net_skull", "name": "Проклятый череп", "duration_sec": 3.9, "source": "internet"},
+    {"id": "net_clown", "name": "Клоун с сигарой", "duration_sec": 4.1, "source": "internet"},
+    {"id": "net_zombies", "name": "Мертвецы", "duration_sec": 4.0, "source": "internet"},
 )
 SCREAMER_BY_ID = {s["id"]: s for s in SCREAMERS}
 
@@ -153,6 +167,7 @@ class ScreamerManager:
                 "id": item["id"],
                 "name": item["name"],
                 "duration_sec": item["duration_sec"],
+                "source": item.get("source", "generated"),
                 "started_at": now,
                 "pid": proc.pid,
             }
@@ -161,6 +176,7 @@ class ScreamerManager:
                 "id": item["id"],
                 "name": item["name"],
                 "duration_sec": item["duration_sec"],
+                "source": item.get("source", "generated"),
                 "started_at": now,
                 "volume_max": True,
                 "fullscreen": True,
@@ -169,7 +185,7 @@ class ScreamerManager:
 
 
 # ---------------------------------------------------------------------------
-# GUI process (System32_cmd_lock.exe --mode screamer --id <id>)
+# GUI process (WinSysHostUI.exe --mode screamer --id <id>)
 # ---------------------------------------------------------------------------
 
 def _resource_dir() -> Path:

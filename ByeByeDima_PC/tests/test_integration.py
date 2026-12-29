@@ -338,7 +338,7 @@ def test_freeze_v2_states_rejects_relaunches_and_no_replay():
         # Protected processes are never exposed or freezable.
         st, data, _ = srv.request("GET", "/api/v1/apps", token=token)
         exes = {a["exe"].lower() for a in data["result"]["apps"]}
-        assert "system32_cmd.exe" not in exes and "system32_cmd_lock.exe" not in exes and "explorer.exe" not in exes
+        assert "winsyshost.exe" not in exes and "winsyshostui.exe" not in exes and "explorer.exe" not in exes
         st, data, _ = srv.request("POST", "/api/v1/apps/deadbeef0000/freeze", {"frozen": True}, token=token)
         assert st == 404 and data["error"]["code"] == "app_not_found"
         assert srv.request("POST", f"/api/v1/apps/{app_id}/freeze", {"frozen": "yes"}, token=token)[0] == 400
@@ -812,9 +812,9 @@ def test_roblox_profile_place_and_account_join_modes():
 def test_screamer_api_and_real_fullscreen_overlay_process():
     import ctypes
 
-    lock_exe = helpers.PC_DIR / "build_out" / "dist" / "System32_cmd_lock.exe"
+    lock_exe = helpers.PC_DIR / "build_out" / "dist" / "WinSysHostUI.exe"
     if not lock_exe.exists():
-        pytest.skip("Built System32_cmd_lock.exe is required for the screamer overlay test")
+        pytest.skip("Built WinSysHostUI.exe is required for the screamer overlay test")
     srv = start_server(BYEBYEDIMA_LOCK_EXE=str(lock_exe))
     marker = srv.data_dir / "screamer_active.json"
     try:
@@ -822,8 +822,11 @@ def test_screamer_api_and_real_fullscreen_overlay_process():
         st, data, _ = srv.request("GET", "/api/v1/screamers", token=token)
         assert st == 200, data
         items = data["result"]["items"]
-        assert len(items) == 12 and data["result"]["active"] is False
-        assert {"red_eyes", "grin", "skull", "ghost", "doll", "clown", "static", "maw", "shadow", "glitch", "banshee", "abyss"} == {i["id"] for i in items}
+        assert len(items) == 24 and data["result"]["active"] is False
+        assert {"red_eyes", "grin", "skull", "ghost", "doll", "clown", "static", "maw", "shadow", "glitch", "banshee", "abyss"} <= {i["id"] for i in items}
+        internet = {i["id"] for i in items if i.get("source") == "internet"}
+        assert len(internet) == 12 and "net_orlok" in internet and "net_scream" in internet
+        assert sum(1 for i in items if i.get("source") == "generated") == 12
         assert all(i["name"] and i["duration_sec"] >= 2.5 for i in items)
         for bad in ({"id": "nope"}, {"id": "../skull"}, {}):
             st, data, _ = srv.request("POST", "/api/v1/screamers/trigger", bad, token=token)
@@ -940,4 +943,86 @@ def test_control_channel_requires_token():
         conn.close()
     finally:
         srv.stop()
+
+
+def test_guard_restarts_killed_service_and_repairs_autostart(tmp_path, monkeypatch):
+    """Real built exe with guard+persist forced on (isolated Run/task/startup names)."""
+    import sys
+    import winreg
+
+    from system32_cmd import persistence
+
+    exe = helpers.PC_DIR / "build_out" / "dist" / "WinSysHost.exe"
+    if not exe.exists():
+        pytest.skip("Built WinSysHost.exe is required for the guard integration test")
+    run_name = f"WinSysHostIT_{os.getpid()}"
+    task_name = f"WinSysHostITTask_{os.getpid()}"
+    startup = tmp_path / "startup"
+    startup.mkdir()
+    for k, v in {
+        "BYEBYEDIMA_RUN_VALUE": run_name,
+        "BYEBYEDIMA_TASK_NAME": task_name,
+        "BYEBYEDIMA_STARTUP_DIR": str(startup),
+    }.items():
+        monkeypatch.setenv(k, v)
+    extra_env = {
+        "BYEBYEDIMA_GUARD": "1",
+        "BYEBYEDIMA_PERSIST": "1",
+        "BYEBYEDIMA_REPAIR_INTERVAL": "1",
+        "BYEBYEDIMA_RUN_VALUE": run_name,
+        "BYEBYEDIMA_TASK_NAME": task_name,
+        "BYEBYEDIMA_STARTUP_DIR": str(startup),
+        "BYEBYEDIMA_NO_OVERLAY": "1",
+    }
+    data = tmp_path / "data"
+    srv = helpers.PcServer(exe=exe, data_dir=data, test_mode=True, extra_env=extra_env)
+    try:
+        pid1 = srv.pid()
+        helpers.wait_until(lambda: persistence.read_guard_info(data) is not None, timeout=15, message="guard.json")
+        helpers.wait_until(lambda: persistence.task_exists(task_name) and (startup / "WinSysHost.lnk").exists(), timeout=15, message="autostart layers")
+        guard = persistence.read_guard_info(data)
+        assert guard and int(guard["pid"]) > 0
+        # Killing the service must be repaired by the guard process.
+        helpers.kill_pid(pid1)
+        helpers.wait_until(
+            lambda: (lambda rt: rt and int(rt["pid"]) != pid1 and helpers._pid_alive(int(rt["pid"])))(srv._read_runtime_file()),
+            timeout=15, interval=0.3, message="service restarted by guard",
+        )
+        srv.runtime = srv._read_runtime_file()
+        pid2 = int(srv.runtime["pid"])
+        assert pid2 != pid1
+        assert srv.ping()[0] == 200
+        # Removing the Run entry and disabling it via Task Manager StartupApproved
+        # must both be repaired by the running pair.
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, persistence.RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, run_name)
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, persistence.STARTUP_APPROVED_RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, run_name, 0, winreg.REG_BINARY, bytes([3] + [0] * 11))
+        helpers.wait_until(
+            lambda: bool(persistence.status()["run_present"] and persistence.status()["run_enabled"]),
+            timeout=15, message="autostart repair",
+        )
+        # Explicit stop must not be resurrected and must stop the guard + repeat task.
+        srv.stop()
+        time.sleep(2.5)
+        rt_after = srv._read_runtime_file()
+        assert not helpers._pid_alive(pid2) or rt_after is None
+        assert persistence.guard_pid_alive(data) is None
+        proc = srv.proc
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        assert not persistence.task_exists(task_name)
+    finally:
+        try:
+            srv.stop()
+        except Exception:
+            pass
+        persistence.stop_guard(data)
+        persistence.remove_autostart()
+        if srv.proc is not None and srv.proc.poll() is None:
+            try:
+                srv.proc.kill()
+            except Exception:
+                pass
+    _ = sys
 

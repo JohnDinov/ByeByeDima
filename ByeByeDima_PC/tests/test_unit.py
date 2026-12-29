@@ -575,12 +575,16 @@ def test_screamer_pack_assets_and_audio_volume_unit():
 
     from system32_cmd.screamer import SCREAMERS, screamer_by_id, screamer_list
 
-    assert len(SCREAMERS) == 12
+    assert len(SCREAMERS) == 24
     ids = [s["id"] for s in SCREAMERS]
-    assert len(set(ids)) == 12
+    assert len(set(ids)) == 24
+    assert sum(1 for s in SCREAMERS if s.get("source") == "generated") == 12
+    assert sum(1 for s in SCREAMERS if s.get("source") == "internet") == 12
+    assert all(s["id"].startswith("net_") == (s["source"] == "internet") for s in SCREAMERS)
     assert screamer_by_id("skull")["name"] == "Череп"
+    assert screamer_by_id("net_orlok")["name"] == "Носферату"
     assert screamer_by_id("../etc") is None and screamer_by_id(None) is None
-    assert len(screamer_list()) == 12
+    assert len(screamer_list()) == 24
     assets = Path(__file__).resolve().parents[1] / "assets" / "screamers"
     res_dir = Path(__file__).resolve().parents[2] / "ByeByeDima_Mobile" / "app" / "src" / "main" / "res" / "drawable-nodpi"
     for s in SCREAMERS:
@@ -593,6 +597,14 @@ def test_screamer_pack_assets_and_audio_volume_unit():
         with wave.open(str(wav_path), "rb") as wf:
             assert wf.getnchannels() == 1 and wf.getframerate() == 44100 and wf.getsampwidth() == 2
             assert wf.getnframes() >= 2.5 * 44100, s["id"]
+            assert abs(wf.getnframes() / 44100 - float(s["duration_sec"])) <= 0.12, s["id"]
+            import array
+
+            raw = wf.readframes(wf.getnframes())
+            arr = array.array("h")
+            arr.frombytes(raw[: len(raw) // 2 * 2])
+            peak = max((abs(v) for v in arr), default=0) / 32768.0
+            assert peak >= 0.5, (s["id"], peak)
 
     # Real Windows master-volume helper: max -> 1.0 -> restore (no sound is played).
     from system32_cmd.win32.audio import MasterVolume
@@ -634,3 +646,88 @@ def test_update_repo_embedded_fallback(monkeypatch):
     monkeypatch.setenv("BYEBYEDIMA_UPDATE_REPO", "envuser/EnvRepo")
     s3 = appmod.Application.update_settings(make_app("myuser/MyRepo"))
     assert s3.repo == "envuser/EnvRepo"
+
+
+def test_legacy_update_package_aliases_and_migration_helpers(tmp_path, monkeypatch):
+    import zipfile
+    from system32_cmd import migration
+    from system32_cmd.updater import PC_PACKAGE_FILES, stage_pc_update
+    from system32_cmd.version import LEGACY_PACKAGE_FILES, PACKAGE_FILES
+
+    # Real 2.3.0 ZIPs keep legacy entry names so the 2.2.0 updater can install them;
+    # current updaters map them straight to WinSysHost* staging names.
+    zip_path = tmp_path / "legacy-names.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for legacy, canon in zip(LEGACY_PACKAGE_FILES, PC_PACKAGE_FILES):
+            zf.writestr(legacy, (canon + "-content").encode())
+    staged = stage_pc_update(zip_path, tmp_path / "staging")
+    assert set(staged) == set(PACKAGE_FILES)
+    for canon in PC_PACKAGE_FILES:
+        assert staged[canon].read_bytes() == (canon + "-content").encode()
+
+    # Migration from legacy System32_cmd names/dirs to WinSysHost names/dirs.
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(migration, "update_uninstall_registry", lambda *a, **k: None)
+    src_install = tmp_path / "Programs" / "System32_cmd"; src_install.mkdir(parents=True)
+    old_data = tmp_path / "System32_cmd"; old_data.mkdir(parents=True)
+    (old_data / "config.json").write_text('{"pc_id":"x"}', encoding="utf-8")
+    (old_data / "devices.json").write_text("[]", encoding="utf-8")
+    (old_data / "runtime.json").write_text('{"pid":1}', encoding="utf-8")
+    (old_data / "updates").mkdir(); (old_data / "updates" / "old.bin").write_bytes(b"x")
+    (old_data / "logs").mkdir(); (old_data / "logs" / "a.log").write_text("x", encoding="utf-8")
+    for legacy, size in zip(LEGACY_PACKAGE_FILES, (120_000, 110_000, 130_000)):
+        (src_install / legacy).write_bytes(b"MZ" + b"a" * (size - 2))
+    ok = migration.perform_legacy_install_migration(
+        src_install, tmp_path / "Programs" / "WinSysHost", src_install / LEGACY_PACKAGE_FILES[0],
+        old_data, tmp_path / "WinSysHost", test_mode=True, spawn=False,
+    )
+    assert ok
+    dst = tmp_path / "Programs" / "WinSysHost"
+    for canon in PACKAGE_FILES:
+        assert (dst / canon).stat().st_size >= 100_000, canon
+    new_data = tmp_path / "WinSysHost"
+    assert (new_data / "config.json").read_text(encoding="utf-8") == '{"pc_id":"x"}'
+    assert (new_data / "devices.json").exists()
+    assert not (new_data / "runtime.json").exists()
+    assert not (new_data / "updates").exists() and not (new_data / "logs").exists()
+
+
+def test_persistence_autostart_repair_and_cleanup_unit(tmp_path, monkeypatch):
+    import os
+    import sys
+    import winreg
+
+    from system32_cmd import persistence
+
+    run_name = f"WinSysHostUnit_{os.getpid()}"
+    task_name = f"WinSysHostUnitTask_{os.getpid()}"
+    startup = tmp_path / "startup"
+    monkeypatch.setenv("BYEBYEDIMA_RUN_VALUE", run_name)
+    monkeypatch.setenv("BYEBYEDIMA_TASK_NAME", task_name)
+    monkeypatch.setenv("BYEBYEDIMA_STARTUP_DIR", str(startup))
+    exe = Path(sys.executable)
+    try:
+        res = persistence.ensure_autostart(exe, data_dir=tmp_path / "data")
+        assert res["run"] and res["startup"] and res["task"], res
+        cmd = persistence.read_run_value(run_name)
+        assert cmd and str(exe.resolve()) in cmd and "--autostart" in cmd
+        assert "--data-dir" in cmd and str(tmp_path / "data") in cmd
+        assert persistence.task_exists(task_name)
+        assert (startup / "WinSysHost.lnk").exists()
+        # Simulate Task Manager Startup tab disabling the Run entry.
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, persistence.STARTUP_APPROVED_RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, run_name, 0, winreg.REG_BINARY, bytes([3] + [0] * 11))
+        assert not persistence.status()["run_enabled"]
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, persistence.STARTUP_APPROVED_FOLDER_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, "WinSysHost.lnk", 0, winreg.REG_BINARY, bytes([3] + [0] * 11))
+        persistence.ensure_autostart(exe, data_dir=tmp_path / "data")
+        assert persistence.status()["run_enabled"] is True
+        assert persistence.status()["run_present"] and persistence.status()["scheduled_task"]
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, persistence.STARTUP_APPROVED_FOLDER_KEY) as k:
+            with pytest.raises(FileNotFoundError):
+                winreg.QueryValueEx(k, "WinSysHost.lnk")
+        persistence.remove_autostart()
+        st = persistence.status()
+        assert not st["run_present"] and not st["scheduled_task"] and not st["startup_shortcut"]
+    finally:
+        persistence.remove_autostart()

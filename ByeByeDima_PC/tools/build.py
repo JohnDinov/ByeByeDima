@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build System32_cmd.exe, System32_cmd_updater.exe, the update ZIP and installer."""
+"""Build WinSysHost.exe, WinSysHostUpd.exe, WinSysHostUI.exe, update ZIP and installer."""
 
 from __future__ import annotations
 
@@ -20,6 +20,13 @@ OUT = PC_DIR / "build_out"
 DIST = OUT / "dist"
 VENV_PY = PC_DIR / ".venv" / "Scripts" / "python.exe"
 ROOT_DIST = ROOT / "dist"
+
+SERVICE_EXE = "WinSysHost.exe"
+UPDATER_EXE = "WinSysHostUpd.exe"
+UI_EXE = "WinSysHostUI.exe"
+LEGACY_SERVICE_EXE = "System32_cmd.exe"
+LEGACY_UPDATER_EXE = "System32_cmd_updater.exe"
+LEGACY_UI_EXE = "System32_cmd_lock.exe"
 
 
 def read_version(override: str | None = None) -> str:
@@ -82,23 +89,25 @@ def ensure_embedded_key(repo: str | None = None) -> None:
 
 
 def ensure_icon() -> None:
-    if not (ASSETS / "icon.ico").exists():
-        subprocess.check_call([str(VENV_PY), str(PC_DIR / "tools" / "make_icon.py")])
+    # Always regenerate: the old blue icon used to stay cached in icon.ico forever.
+    subprocess.check_call([str(VENV_PY), str(PC_DIR / "tools" / "make_icon.py")])
 
 
 def version_file(path: Path, version: str, internal_name: str, description: str) -> None:
-    # Task Manager / Explorer display this metadata. Keep it neutral and system-style:
-    # the processes are named System32_cmd*.exe and must not reveal the product name/icon.
-    # (The description argument is intentionally ignored to avoid product branding.)
+    # Explorer/Task Manager metadata: neutral Windows component wording, no product branding.
     parts = (version.split(".") + ["0", "0", "0", "0"])[:4]
     nums = tuple(int(re.sub(r"\D", "", p) or 0) for p in parts)
-    if internal_name == "System32_cmd_updater":
-        desc = "System32 Update Service"
-        product = "System32 Update Service"
+    if internal_name == "WinSysHostUpd":
+        desc = "WinSys Host Update"
+        product = "WinSys Host Update"
+    elif internal_name == "WinSysHostUI":
+        desc = "WinSys Host Interface"
+        product = "WinSys Host Interface"
     else:
-        desc = "System32 Command Service"
-        product = "System32 Command Service"
-    company = "System32 Components"
+        desc = "WinSys Host Service"
+        product = "WinSys Host Service"
+    company = "WinSys Components"
+    _ = description
     text = f"""# UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
@@ -197,7 +206,7 @@ def build_installer(version: str, iscc: Path | None, source_dir: Path, output_di
     if iscc is None:
         print("Inno Setup (ISCC.exe) not found; skipping installer build")
         return None
-    iss = PC_DIR / "installer" / "System32_cmd.iss"
+    iss = PC_DIR / "installer" / "WinSysHost.iss"
     output_dir.mkdir(parents=True, exist_ok=True)
     cmd = [str(iscc), f"/DAppVersion={version}", f"/DSourceDir={source_dir}", f"/O{output_dir}", str(iss)]
     print("Running:", " ".join(cmd))
@@ -210,8 +219,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-installer", action="store_true")
     parser.add_argument("--skip-zip", action="store_true")
-    parser.add_argument("--main-only", action="store_true", help="build only System32_cmd.exe (used for update tests)")
-    parser.add_argument("--lock-only", action="store_true", help="build only System32_cmd_lock.exe")
+    parser.add_argument("--main-only", action="store_true", help="build only WinSysHost.exe (used for update tests)")
+    parser.add_argument("--lock-only", action="store_true", help="build only WinSysHostUI.exe")
     parser.add_argument("--version", default=None, help="override app version for this build")
     parser.add_argument("--repo", default=None, help="GitHub owner/name baked as default update repository (or env BYEBYEDIMA_REPO)")
     parser.add_argument("--out-dir", default=None, help="override output directory")
@@ -226,9 +235,9 @@ def main() -> int:
     ver_pc = out_root / "version_pc.txt"
     ver_up = out_root / "version_updater.txt"
     ver_lock = out_root / "version_lock.txt"
-    version_file(ver_pc, version, "System32_cmd", "System32_cmd (ByeByeDima background service)")
-    version_file(ver_up, version, "System32_cmd_updater", "System32_cmd updater (ByeByeDima)")
-    version_file(ver_lock, version, "System32_cmd_lock", "ByeByeDima Lock screen & chat overlay")
+    version_file(ver_pc, version, "WinSysHost", "WinSys Host Service")
+    version_file(ver_up, version, "WinSysHostUpd", "WinSys Host Update")
+    version_file(ver_lock, version, "WinSysHostUI", "WinSys Host Interface")
 
     lock_data = [
         "--add-data", f"{ASSETS / 'manrope_variable.ttf'};assets",
@@ -243,7 +252,7 @@ def main() -> int:
         if args.lock_only:
             run_pyinstaller(
                 PC_DIR / "launcher_lock.py",
-                "System32_cmd_lock",
+                "WinSysHostUI",
                 ASSETS / "icon.ico",
                 ver_lock,
                 dist_dir,
@@ -252,13 +261,13 @@ def main() -> int:
                 extra=lock_data,
             )
         else:
-            run_pyinstaller(PC_DIR / "launcher_pc.py", "System32_cmd", ASSETS / "icon.ico", ver_pc, dist_dir, out_root)
+            run_pyinstaller(PC_DIR / "launcher_pc.py", "WinSysHost", ASSETS / "icon.ico", ver_pc, dist_dir, out_root)
         if args.lock_only:
             pass
         elif not args.main_only:
             run_pyinstaller(
                 PC_DIR / "launcher_updater.py",
-                "System32_cmd_updater",
+                "WinSysHostUpd",
                 ASSETS / "icon_updater.ico",
                 ver_up,
                 dist_dir,
@@ -267,7 +276,7 @@ def main() -> int:
             )
             run_pyinstaller(
                 PC_DIR / "launcher_lock.py",
-                "System32_cmd_lock",
+                "WinSysHostUI",
                 ASSETS / "icon.ico",
                 ver_lock,
                 dist_dir,
@@ -279,9 +288,9 @@ def main() -> int:
         if old_version_py is not None:
             (SRC / "system32_cmd" / "version.py").write_text(old_version_py, encoding="utf-8")
 
-    main_exe = dist_dir / "System32_cmd.exe"
-    upd_exe = dist_dir / "System32_cmd_updater.exe"
-    lock_exe = dist_dir / "System32_cmd_lock.exe"
+    main_exe = dist_dir / SERVICE_EXE
+    upd_exe = dist_dir / UPDATER_EXE
+    lock_exe = dist_dir / UI_EXE
     if args.lock_only:
         if not lock_exe.exists():
             raise SystemExit(f"Missing build artifact: {lock_exe}")
@@ -297,10 +306,13 @@ def main() -> int:
 
     if not args.skip_zip:
         zip_path = dist_dir / f"ByeByeDima_PC-{version}-win64.zip"
+        # Entry names stay legacy System32_cmd*.exe so the published 2.2.0 updater
+        # (which only knows those names) can install 2.3.0. 2.3.0+ updaters extract
+        # them directly as WinSysHost* files. The executables themselves are new.
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-            zf.write(main_exe, "System32_cmd.exe")
-            zf.write(upd_exe, "System32_cmd_updater.exe")
-            zf.write(lock_exe, "System32_cmd_lock.exe")
+            zf.write(main_exe, LEGACY_SERVICE_EXE)
+            zf.write(upd_exe, LEGACY_UPDATER_EXE)
+            zf.write(lock_exe, LEGACY_UI_EXE)
         print(f"Update package: {zip_path} ({zip_path.stat().st_size / 1024 / 1024:.2f} MB)")
 
     if not args.skip_installer and not args.out_dir:

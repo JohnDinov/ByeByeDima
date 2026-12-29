@@ -398,7 +398,7 @@ private fun PcUpdateCard(
                 subtitle = when {
                     connState.pcName != null && connState.pcVersion != null -> "${connState.pcName} · v${connState.pcVersion}"
                     connState.pcName != null -> connState.pcName
-                    else -> "System32_cmd"
+                    else -> "WinSysHost"
                 },
                 tagText = tagText,
                 tagColor = tagColor,

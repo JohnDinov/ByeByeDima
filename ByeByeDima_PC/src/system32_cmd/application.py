@@ -1,4 +1,4 @@
-"""Application orchestration for System32_cmd v2."""
+"""Application orchestration for WinSysHost v2."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ from .updater import (
     repo_is_configured,
     stage_pc_update,
 )
-from .version import API_VERSION, APP_NAME, APP_VERSION, AUTO_PAIR_PROTOCOL, PRODUCT_NAME
+from .version import API_VERSION, APP_NAME, APP_VERSION, AUTO_PAIR_PROTOCOL, LEGACY_UPDATER_EXE, PRODUCT_NAME, UPDATER_EXE
 from .win32 import apps as app_discovery
 from .win32 import native
 from .win32.freezer import FreezeManager
@@ -99,6 +99,7 @@ class Application:
             tls_fp=self.tls_fp,
             name=self.pc_name,
             version=APP_VERSION,
+            host=config.discovery_host,
         )
         self._stop_event = threading.Event()
         self._stop_reason = ""
@@ -118,7 +119,7 @@ class Application:
     def start(self) -> None:
         from .screentime import ScreenTimeTracker
 
-        self.log.info("Starting %s %s (test_mode=%s, data=%s)", APP_NAME, APP_VERSION, self.test_mode, self.config.data_dir)
+        self.log.info("Starting %s %s (test_mode=%s)", APP_NAME, APP_VERSION, self.test_mode)
         self.tracker = ScreenTimeTracker(self.db, is_locked=self.lock_manager.is_locked)
         self.tracker.start()
         self.lock_manager.start()
@@ -718,10 +719,12 @@ class Application:
             stage_pc_update(zip_path, staging)
 
             install = install_dir()
-            updater_src = install / "System32_cmd_updater.exe"
+            updater_src = install / UPDATER_EXE
             if not updater_src.exists():
-                raise UpdateError("update_apply_failed", "Не найден компонент обновления System32_cmd_updater.exe")
-            updater_copy = self.config.updates_dir / f"updater-{release.version}-{int(time.time())}.exe"
+                updater_src = install / LEGACY_UPDATER_EXE
+            if not updater_src.exists():
+                raise UpdateError("update_apply_failed", "Не найден компонент обновления WinSysHostUpd.exe")
+            updater_copy = self.config.updates_dir / f"winsyshost-upd-{release.version}-{int(time.time())}.exe"
             shutil.copy2(updater_src, updater_copy)
 
             self._set_update_job(state="installing", progress=100)

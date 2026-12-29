@@ -1,7 +1,7 @@
 """ByeByeDima Lock — scheduled parental-control lock (v2).
 
 The service owns the schedule and state (persisted in SQLite kv + RECOVERY.txt).
-The actual full-screen lock UI runs in a separate process (System32_cmd_lock.exe),
+The actual full-screen lock UI runs in a separate process (WinSysHostUI.exe),
 which can be restarted if it crashes; the lock survives reboots because an active
 schedule inside [start_at, end_at) is detected on service startup.
 
@@ -10,7 +10,7 @@ Exit paths:
     entered on the lock screen;
   * phone command (paired parent device);
   * schedule end time (always finite);
-  * local owner commands: `System32_cmd.exe --emergency-unlock` / `--stop`;
+  * local owner commands: `WinSysHost.exe --emergency-unlock` / `--stop`;
   * fail-safe: if the lock UI crash-loops, the lock is released automatically
     instead of leaving the PC unusable.
 """
@@ -39,6 +39,7 @@ from .security import (
     verify_secret,
 )
 from .storage import Database
+from .version import LEGACY_SERVICE_EXE, LEGACY_UI_EXE, SERVICE_EXE, UI_EXE
 from .win32 import native
 
 log = get_logger("lock")
@@ -104,7 +105,7 @@ class LockManager:
                 f"Аварийный код: {self.recovery_code}\n\n"
                 "Этот код можно ввести на экране блокировки ByeByeDima Lock (клавиатурой)\n"
                 "или выполнить в командной строке (в т.ч. из безопасного режима / другой учётной записи):\n"
-                f'  "{install_dir() / "System32_cmd.exe"}" --emergency-unlock\n\n'
+                f'  "{install_dir() / SERVICE_EXE}" --emergency-unlock\n\n'
                 "Также снять блокировку можно PIN-кодом родителя с экрана блокировки\n"
                 "или командой с сопряжённого телефона. Блокировка всегда заканчивается\n"
                 "автоматически в заданное время. Храните этот файл в недоступном для ребёнка месте.\n"
@@ -176,25 +177,27 @@ class LockManager:
         override = os.environ.get("BYEBYEDIMA_LOCK_EXE", "").strip()
         if override and Path(override).exists():
             return Path(override).resolve()
-        cand = install_dir() / "System32_cmd_lock.exe"
-        if cand.exists():
-            return cand
-        dev = install_dir() / "build_out" / "dist" / "System32_cmd_lock.exe"
-        if dev.exists():
-            return dev
+        for name in (UI_EXE, LEGACY_UI_EXE):
+            cand = install_dir() / name
+            if cand.exists():
+                return cand
+            dev = install_dir() / "build_out" / "dist" / name
+            if dev.exists():
+                return dev
         return None
 
     def _service_exe(self) -> Optional[Path]:
         if getattr(sys, "frozen", False):
             exe = Path(sys.executable).resolve()
-            if exe.name.lower() == "system32_cmd.exe":
+            if exe.name.lower() in {SERVICE_EXE.lower(), LEGACY_SERVICE_EXE.lower()}:
                 return exe
-        cand = install_dir() / "System32_cmd.exe"
-        if cand.exists():
-            return cand
-        dev = install_dir() / "build_out" / "dist" / "System32_cmd.exe"
-        if dev.exists():
-            return dev
+        for name in (SERVICE_EXE, LEGACY_SERVICE_EXE):
+            cand = install_dir() / name
+            if cand.exists():
+                return cand
+            dev = install_dir() / "build_out" / "dist" / name
+            if dev.exists():
+                return dev
         return None
 
     def _detached_flags(self) -> int:
@@ -311,7 +314,7 @@ class LockManager:
             log.warning("Lock UI exited unexpectedly; restarting (%d in window)", len(self._spawn_times))
         exe = self._lock_exe()
         if exe is None:
-            log.error("System32_cmd_lock.exe not found; cannot start lock UI")
+            log.error("%s not found; cannot start lock UI", UI_EXE)
             return
         # While locked, the messages-only overlay must not run; the lock UI displays chat.
         if self._overlay_proc is not None:
@@ -555,7 +558,7 @@ class LockManager:
             }
 
     def ui_state(self) -> dict[str, Any]:
-        """State for System32_cmd_lock.exe (lock UI and messages-only overlay)."""
+        """State for WinSysHostUI.exe (lock UI and messages-only overlay)."""
         now = time.time()
         with self._lock:
             st = self._state

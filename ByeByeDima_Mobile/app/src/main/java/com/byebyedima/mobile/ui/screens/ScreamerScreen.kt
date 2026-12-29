@@ -143,13 +143,13 @@ fun ScreamerScreen(
                             color = BbdColors.Ivory,
                         )
                         Text(
-                            "Полный экран · исчезнет сам через 3–4 секунды",
+                            "12 своих + 12 из сети · полный экран, исчезнет сам",
                             style = BbdTypography.labelSmall,
                             color = BbdColors.Muted,
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    NightTag("${state.items.size} видов", BbdColors.Blood)
+                    NightTag(screamerCountLabel(state.items.size), BbdColors.Blood)
                 }
             }
 
@@ -234,6 +234,17 @@ fun ScreamerScreen(
     }
 }
 
+private fun screamerCountLabel(n: Int): String {
+    val mod10 = n % 10
+    val mod100 = n % 100
+    val word = when {
+        mod10 == 1 && mod100 != 11 -> "вид"
+        mod10 in 2..4 && mod100 !in 12..14 -> "вида"
+        else -> "видов"
+    }
+    return "$n $word"
+}
+
 @Composable
 private fun ScreamerCard(
     item: ScreamerInfo,
@@ -300,6 +311,27 @@ private fun ScreamerCard(
                         style = BbdTypography.labelSmall.copy(fontFamily = BbdMono, fontSize = 9.5.sp),
                         color = BbdColors.Ivory.copy(alpha = 0.82f),
                     )
+                }
+                if (item.source == "internet") {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BbdColors.Blood.copy(alpha = 0.82f))
+                            .border(1.dp, BbdColors.Ivory.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "ИЗ СЕТИ",
+                            style = BbdTypography.labelSmall.copy(
+                                fontFamily = BbdMono,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = BbdColors.Ivory,
+                        )
+                    }
                 }
                 if (triggering) {
                     Box(

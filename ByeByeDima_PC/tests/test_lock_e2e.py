@@ -2,7 +2,7 @@
 
 Safety: every test releases the lock (PIN / phone cancel / CLI / schedule end /
 fail-safe) and the finally block force-restores the taskbar and removes any
-leftover System32_cmd_lock.exe process.
+leftover WinSysHostUI.exe process.
 """
 
 from __future__ import annotations
@@ -30,17 +30,17 @@ import helpers
 from system32_cmd.storage import Database
 from system32_cmd.win32 import native
 
-MAIN_EXE = helpers.PC_DIR / "build_out" / "dist" / "System32_cmd.exe"
-LOCK_EXE = helpers.PC_DIR / "build_out" / "dist" / "System32_cmd_lock.exe"
+MAIN_EXE = helpers.PC_DIR / "build_out" / "dist" / "WinSysHost.exe"
+LOCK_EXE = helpers.PC_DIR / "build_out" / "dist" / "WinSysHostUI.exe"
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("BBD_SKIP_LOCK_UI") == "1" or not MAIN_EXE.exists() or not LOCK_EXE.exists(),
-    reason="Built System32_cmd.exe / System32_cmd_lock.exe required for lock UI tests",
+    reason="Built WinSysHost.exe / WinSysHostUI.exe required for lock UI tests",
 )
 
 
 def _lock_ui_processes() -> list[int]:
-    return [p.pid for p in native.list_processes() if p.exe_name.lower() == "system32_cmd_lock.exe"]
+    return [p.pid for p in native.list_processes() if p.exe_name.lower() == "winsyshostui.exe"]
 
 
 def _cleanup_desktop() -> None:
@@ -175,7 +175,7 @@ def test_lock_ui_schedule_chat_pin_and_clean_exit():
             assert (left, top, right - left, bottom - top) == (vx, vy, vw, vh), (win.rect, screen)
             assert win.ex_style & 0x8, "lock window is not topmost"
             assert win.ex_style & 0x80, "lock window should be a tool window (hidden from Alt+Tab/taskbar)"
-            assert "ByeByeDima Lock" in (win.title or "")
+            assert "WinSysHost Lock" in (win.title or "")
             helpers.wait_until(lambda: not native.is_taskbar_visible(), timeout=4, message="taskbar hidden")
             helpers.wait_until(lambda: native.window_pid(native.foreground_window()) == pid, timeout=5, message="lock window foreground")
 
@@ -332,7 +332,7 @@ def test_lock_failsafe_crash_loop_and_offline_emergency_cli(tmp_path):
         assert st == 200 and data["result"]["state"] == "locked", data
         final = _wait_state(srv, token, lambda s: s["state"] == "finished", timeout=20)
         assert final["reason"] == "failsafe_unlock", final
-        log = (data_dir / "logs" / "system32_cmd.log").read_text(encoding="utf-8", errors="replace")
+        log = (data_dir / "logs" / "winsyshost.log").read_text(encoding="utf-8", errors="replace")
         assert "restart limit exceeded" in log and "failsafe_unlock" in log
         assert native.is_taskbar_visible() is True
         assert _lock_ui_processes() == []

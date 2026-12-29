@@ -1,26 +1,26 @@
-"""Entry point for System32_cmd.exe (server + CLI flags)."""
+"""Entry point for WinSysHost.exe (server + CLI flags)."""
 
 from __future__ import annotations
 
 import os
 import sys
 
-from .version import APP_NAME, APP_VERSION
+from .version import APP_NAME, APP_VERSION, SERVICE_EXE
 
 
 def _usage() -> str:
     return (
         f"{APP_NAME} {APP_VERSION}\n"
         "Usage:\n"
-        "  System32_cmd.exe [--autostart]            run hidden background service (default)\n"
-        "  System32_cmd.exe --status                 print JSON status of running instance\n"
-        "  System32_cmd.exe --stop                   safely stop (releases all frozen apps)\n"
-        "  System32_cmd.exe --uninstall [--purge]    stop and remove autostart (+ data dir)\n"
-        "  System32_cmd.exe --disable-autostart      do not start with Windows\n"
-        "  System32_cmd.exe --enable-autostart       start with Windows\n"
-        "  System32_cmd.exe --emergency-unlock       owner emergency unlock of ByeByeDima Lock\n"
-        "  System32_cmd.exe --version                print version\n"
-        "  System32_cmd.exe --data-dir <path>        override data directory (also before other flags)\n"
+        f"  {SERVICE_EXE} [--autostart]            run hidden background service (default)\n"
+        f"  {SERVICE_EXE} --status                 print JSON status of running instance\n"
+        f"  {SERVICE_EXE} --stop                   safely stop (releases all frozen apps)\n"
+        f"  {SERVICE_EXE} --uninstall [--purge]    stop and remove autostart (+ data dir)\n"
+        f"  {SERVICE_EXE} --disable-autostart      do not start with Windows\n"
+        f"  {SERVICE_EXE} --enable-autostart       start with Windows\n"
+        f"  {SERVICE_EXE} --emergency-unlock       owner emergency unlock of ByeByeDima Lock\n"
+        f"  {SERVICE_EXE} --version                print version\n"
+        f"  {SERVICE_EXE} --data-dir <path>        override data directory (also before other flags)\n"
     )
 
 
@@ -38,7 +38,11 @@ def main(argv: list[str] | None = None) -> int:
             values[arg] = argv[i + 1]
             i += 2
             continue
-        if arg in {"--autostart", "--version", "--status", "--stop", "--uninstall", "--purge", "--enable-autostart", "--disable-autostart", "--emergency-unlock", "--test-mode", "--help", "-h"}:
+        if arg in {
+            "--autostart", "--version", "--status", "--stop", "--uninstall", "--purge",
+            "--remove-files", "--enable-autostart", "--disable-autostart", "--emergency-unlock",
+            "--test-mode", "--guard", "--help", "-h",
+        }:
             flags.add(arg)
             i += 1
             continue
@@ -48,6 +52,15 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["BYEBYEDIMA_DATA_DIR"] = values["--data-dir"]
     if "--test-mode" in flags:
         os.environ["BYEBYEDIMA_TEST_MODE"] = "1"
+    if "--autostart" in flags and "--disable-autostart" in flags:
+        # Installer with the autostart task unchecked: run once, persist autostart=false.
+        os.environ["BYEBYEDIMA_INSTALL_NO_AUTOSTART"] = "1"
+        flags.discard("--disable-autostart")
+
+    if "--guard" in flags:
+        from .guardian import run_guard
+
+        return run_guard(argv)
 
     # CLI flags that must not start the server loop.
     if "--help" in flags or "-h" in flags:
@@ -78,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         if "--stop" in flags:
             return cmd_stop(config)
         if "--uninstall" in flags:
-            return cmd_uninstall(config, purge="--purge" in flags)
+            return cmd_uninstall(config, purge="--purge" in flags, remove_files="--remove-files" in flags)
         return 2
 
     # Default: run the background service.

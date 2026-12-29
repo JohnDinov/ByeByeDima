@@ -1,4 +1,4 @@
-"""PyInstaller entry point for System32_cmd_lock.exe (ByeByeDima Lock UI / chat overlay)."""
+"""PyInstaller entry point for WinSysHostUI.exe (ByeByeDima Lock UI / chat overlay)."""
 
 import os
 import sys

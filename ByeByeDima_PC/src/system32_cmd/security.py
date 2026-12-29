@@ -107,8 +107,8 @@ def ensure_server_cert(cert_path: Path, key_path: Path) -> tuple[bytes, str]:
     hostname = socket.gethostname() or "localhost"
     subject = issuer = x509.Name(
         [
-            x509.NameAttribute(NameOID.COMMON_NAME, "System32_cmd"),
-            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "ByeByeDima"),
+            x509.NameAttribute(NameOID.COMMON_NAME, "WinSysHost"),
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "WinSysHost"),
         ]
     )
     now = datetime.now(timezone.utc)
@@ -150,7 +150,7 @@ def ensure_server_cert(cert_path: Path, key_path: Path) -> tuple[bytes, str]:
     tmp_cert.write_bytes(cert_pem)
     os.replace(tmp_cert, cert_path)
     der = cert.public_bytes(serialization.Encoding.DER)
-    log.info("Generated new TLS identity for System32_cmd")
+    log.info("Generated new TLS identity for WinSysHost")
     return der, sha256_hex(der)
 
 

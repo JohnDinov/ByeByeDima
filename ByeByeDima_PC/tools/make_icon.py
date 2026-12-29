@@ -1,14 +1,16 @@
-"""Generate neutral system-style icons for System32_cmd executable files.
+"""Generate neutral Windows system-component icons (WinSysHost family).
 
-The icons deliberately avoid ByeByeDima branding so that Task Manager / Explorer show a
-generic Windows command-service icon instead of the product logo.
+The old blue console tile was too recognisable, so v2.3.0 uses a muted silver
+generic service window with a graphite gear — similar to built-in Windows
+component icons, with no product branding. Icons are regenerated on every build.
 """
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
@@ -17,55 +19,106 @@ def _lerp(a, b, t):
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
-def _tile(size: int, c1: tuple[int, int, int], c2: tuple[int, int, int], c3: tuple[int, int, int]) -> Image.Image:
-    S = size
-    grad = Image.new("RGB", (S, S))
-    gp = grad.load()
-    for y in range(S):
-        for x in range(S):
-            t = (x / S) * 0.55 + (y / S) * 0.45
-            col = _lerp(c1, c2, t / 0.6) if t < 0.6 else _lerp(c2, c3, (t - 0.6) / 0.4)
-            gp[x, y] = col
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    mask = Image.new("L", (S, S), 0)
-    md = ImageDraw.Draw(mask)
-    pad = int(S * 0.045)
-    radius = int(S * 0.16)
-    md.rounded_rectangle([pad, pad, S - pad, S - pad], radius=radius, fill=255)
-    img.paste(grad, (0, 0), mask)
-
-    d = ImageDraw.Draw(img)
-    # Subtle outer border
-    d.rounded_rectangle([pad, pad, S - pad, S - pad], radius=radius, outline=(255, 255, 255, 55), width=max(2, int(S * 0.012)))
-    # Generic console window inside the tile
-    wx1, wy1, wx2, wy2 = int(S * 0.20), int(S * 0.24), int(S * 0.80), int(S * 0.76)
-    d.rounded_rectangle([wx1, wy1, wx2, wy2], radius=int(S * 0.06), fill=(236, 244, 255, 245), outline=(25, 58, 102, 160), width=max(2, int(S * 0.010)))
-    # Title bar
-    bar_h = int((wy2 - wy1) * 0.20)
-    d.rounded_rectangle([wx1, wy1, wx2, wy1 + bar_h + int(S * 0.035)], radius=int(S * 0.06), fill=(68, 110, 168, 255))
-    d.rectangle([wx1 + 2, wy1 + bar_h, wx2 - 2, wy1 + bar_h + int(S * 0.035)], fill=(68, 110, 168, 255))
-    for i in range(3):
-        cx = wx1 + int((wx2 - wx1) * (0.085 + i * 0.065))
-        cy = wy1 + bar_h // 2
-        rr = max(2, int(S * 0.014))
-        d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=(220, 236, 255, 235))
-    # Prompt ">" glyph
-    ink = (22, 62, 112, 255)
-    lw = max(4, int(S * 0.045))
-    cx1, cy1 = int(S * 0.315), int(S * 0.50)
-    cx2, cy2 = int(S * 0.435), int(S * 0.59)
-    cx3, cy3 = int(S * 0.315), int(S * 0.68)
-    d.line([(cx1, cy1), (cx2, cy2), (cx3, cy3)], fill=ink, width=lw, joint="curve")
-    # Cursor underscore
-    ux1, ux2, uy = int(S * 0.49), int(S * 0.69), int(S * 0.69)
-    d.rounded_rectangle([ux1, uy - lw // 2, ux2, uy + lw // 2], radius=max(2, lw // 2), fill=(44, 110, 184, 255))
-    return img
+def _gear(draw: ImageDraw.ImageDraw, cx: float, cy: float, r_out: float, r_in: float, teeth: int, fill, outline=None) -> None:
+    pts: list[tuple[float, float]] = []
+    steps = teeth * 4
+    for i in range(steps):
+        a = (i / steps) * math.tau
+        # tooth profile: 2 points at outer radius, 2 at inner radius
+        phase = i % 4
+        r = r_out if phase in (0, 1) else r_in
+        if phase == 1:
+            a += (math.tau / steps) * 0.35
+        elif phase == 3:
+            a -= (math.tau / steps) * 0.15
+        pts.append((cx + math.cos(a) * r, cy + math.sin(a) * r))
+    draw.polygon(pts, fill=fill, outline=outline)
+    # round hub hole
+    hub = r_out * 0.42
+    draw.ellipse([cx - hub, cy - hub, cx + hub, cy + hub], fill=(0, 0, 0, 0), outline=outline, width=max(2, int(r_out * 0.10)))
 
 
 def render(size: int = 1024, variant: str = "main") -> Image.Image:
+    S = size
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+
+    # ---- soft drop shadow ----------------------------------------------------
+    shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    pad = int(S * 0.06)
+    radius = int(S * 0.15)
+    sd.rounded_rectangle([pad + int(S * 0.025), pad + int(S * 0.04), S - pad, S - pad - int(S * 0.005)], radius=radius, fill=(12, 18, 26, 110))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(int(S * 0.035)))
+    img.alpha_composite(shadow)
+
+    # ---- generic component window -------------------------------------------
+    wx1, wy1, wx2, wy2 = int(S * 0.13), int(S * 0.14), int(S * 0.87), int(S * 0.82)
+    win_mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(win_mask).rounded_rectangle([wx1, wy1, wx2, wy2], radius=radius, fill=255)
+    body = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gp = body.load()
+    top = (247, 249, 252)
+    bottom = (205, 213, 224)
+    for y in range(wy1, wy2 + 1):
+        t = (y - wy1) / max(1, wy2 - wy1)
+        col = _lerp(top, bottom, t)
+        for x in range(wx1, wx2 + 1):
+            gp[x, y] = col + (255,)
+    img.paste(body, (0, 0), win_mask)
+
+    d = ImageDraw.Draw(img, "RGBA")
+    d.rounded_rectangle([wx1, wy1, wx2, wy2], radius=radius, outline=(88, 101, 118, 255), width=max(4, int(S * 0.018)))
+    # inner bevel highlight
+    d.rounded_rectangle([wx1 + 6, wy1 + 6, wx2 - 6, wy2 - 6], radius=max(1, radius - 5), outline=(255, 255, 255, 190), width=max(2, int(S * 0.007)))
+
+    # title bar
+    bar_h = int(S * 0.115)
+    d.rounded_rectangle([wx1 + 2, wy1 + 2, wx2 - 2, wy1 + bar_h], radius=radius, fill=(203, 213, 227, 255))
+    d.rectangle([wx1 + 2, wy1 + bar_h - radius, wx2 - 2, wy1 + bar_h], fill=(203, 213, 227, 255))
+    d.line([(wx1 + 2, wy1 + bar_h), (wx2 - 2, wy1 + bar_h)], fill=(140, 153, 170, 255), width=max(2, int(S * 0.008)))
+    # window buttons (muted neutral dots)
+    for i in range(3):
+        cx = wx2 - int(S * 0.075) - i * int(S * 0.055)
+        cy = wy1 + bar_h // 2
+        rr = int(S * 0.018)
+        d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=(128, 141, 158, 255))
+
+    # content: subtle service list bars (no console prompt)
+    line_x1 = wx1 + int(S * 0.075)
+    line_x2 = wx2 - int(S * 0.075)
+    y = wy1 + bar_h + int(S * 0.075)
+    for i, frac in enumerate((0.62, 0.44, 0.70, 0.36)):
+        lh = int(S * 0.032)
+        d.rounded_rectangle([line_x1, y, line_x1 + int((line_x2 - line_x1) * frac), y + lh], radius=lh // 2, fill=(146, 160, 178, 210))
+        # small status square
+        sq = int(S * 0.034)
+        d.rounded_rectangle([line_x1 - int(S * 0.05), y - 1, line_x1 - int(S * 0.05) + sq, y - 1 + sq], radius=max(2, sq // 5), fill=(164, 176, 191, 235))
+        y += int(S * 0.088)
+
+    # ---- gear badge (lower-right) --------------------------------------------
+    gx, gy = int(S * 0.69), int(S * 0.69)
+    r_out = int(S * 0.205)
+    r_in = int(S * 0.150)
+    # white halo behind gear for separation
+    halo = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(halo).ellipse([gx - r_out * 1.12, gy - r_out * 1.12, gx + r_out * 1.12, gy + r_out * 1.12], fill=(248, 250, 252, 255))
+    img.alpha_composite(halo)
+    d = ImageDraw.Draw(img, "RGBA")
+    d.ellipse([gx - r_out * 1.14, gy - r_out * 1.14, gx + r_out * 1.14, gy + r_out * 1.14], outline=(96, 109, 126, 255), width=max(3, int(S * 0.012)))
     if variant == "updater":
-        return _tile(size, (24, 62, 100), (36, 104, 158), (58, 142, 190))
-    return _tile(size, (22, 56, 104), (38, 96, 170), (62, 136, 214))
+        # updater variant: slightly darker gear with a tiny down arrow badge
+        _gear(d, gx, gy, r_out, r_in, 10, (78, 92, 110, 255), outline=(48, 59, 74, 255))
+        ax, ay = gx, gy
+        arrow = [(ax, ay + r_in * 0.62), (ax - r_in * 0.42, ay + r_in * 0.10), (ax - r_in * 0.14, ay + r_in * 0.10),
+                 (ax - r_in * 0.14, ay - r_in * 0.38), (ax + r_in * 0.14, ay - r_in * 0.38), (ax + r_in * 0.14, ay + r_in * 0.10),
+                 (ax + r_in * 0.42, ay + r_in * 0.10)]
+        d.polygon(arrow, fill=(238, 243, 249, 255))
+    else:
+        _gear(d, gx, gy, r_out, r_in, 10, (86, 99, 117, 255), outline=(48, 59, 74, 255))
+        # small inner ring highlight
+        hub = r_out * 0.42
+        d.ellipse([gx - hub - 2, gy - hub - 2, gx + hub + 2, gy + hub + 2], outline=(198, 207, 219, 180), width=max(2, int(S * 0.008)))
+    return img
 
 
 def main() -> None:

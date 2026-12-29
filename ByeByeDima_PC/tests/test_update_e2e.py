@@ -17,14 +17,14 @@ from system32_cmd.version import APP_VERSION
 
 PC_DIR = helpers.PC_DIR
 DIST = PC_DIR / "build_out" / "dist"
-BUILT_MAIN = DIST / "System32_cmd.exe"
-BUILT_UPDATER = DIST / "System32_cmd_updater.exe"
-BUILT_LOCK = DIST / "System32_cmd_lock.exe"
+BUILT_MAIN = DIST / "WinSysHost.exe"
+BUILT_UPDATER = DIST / "WinSysHostUpd.exe"
+BUILT_LOCK = DIST / "WinSysHostUI.exe"
 _APP_PARTS = APP_VERSION.split(".")
 NEXT_VERSION = f"{_APP_PARTS[0]}.{int(_APP_PARTS[1]) + 1}.0"
 BROKEN_VERSION = f"{_APP_PARTS[0]}.{int(_APP_PARTS[1]) + 2}.0"
 NEXT_DIR = PC_DIR / "build_out" / "test_versions" / NEXT_VERSION
-NEXT_MAIN = NEXT_DIR / "dist" / "System32_cmd.exe"
+NEXT_MAIN = NEXT_DIR / "dist" / "WinSysHost.exe"
 
 
 def _sha(path: Path) -> str:
@@ -56,25 +56,25 @@ def _ensure_next_version() -> Path:
 def _make_zip(dest: Path, main_exe: Path, updater_exe: Path | None = None, lock_exe: Path | None = None) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        zf.write(main_exe, "System32_cmd.exe")
-        zf.write(updater_exe or BUILT_UPDATER, "System32_cmd_updater.exe")
-        zf.write(lock_exe or BUILT_LOCK, "System32_cmd_lock.exe")
+        zf.write(main_exe, "WinSysHost.exe")
+        zf.write(updater_exe or BUILT_UPDATER, "WinSysHostUpd.exe")
+        zf.write(lock_exe or BUILT_LOCK, "WinSysHostUI.exe")
     return dest
 
 
 def _prepare_install(tmp_path: Path) -> tuple[Path, Path]:
     install = tmp_path / "install"
     install.mkdir()
-    shutil.copy2(BUILT_MAIN, install / "System32_cmd.exe")
-    shutil.copy2(BUILT_UPDATER, install / "System32_cmd_updater.exe")
-    shutil.copy2(BUILT_LOCK, install / "System32_cmd_lock.exe")
+    shutil.copy2(BUILT_MAIN, install / "WinSysHost.exe")
+    shutil.copy2(BUILT_UPDATER, install / "WinSysHostUpd.exe")
+    shutil.copy2(BUILT_LOCK, install / "WinSysHostUI.exe")
     data = tmp_path / "data"
     return install, data
 
 
 def _start_installed(install: Path, data: Path, mock_url: str) -> helpers.PcServer:
     return helpers.PcServer(
-        exe=install / "System32_cmd.exe",
+        exe=install / "WinSysHost.exe",
         data_dir=data,
         test_mode=True,
         extra_env={
@@ -154,9 +154,9 @@ def test_update_download_verify_install_three_exes_and_preserve_settings(tmp_pat
             rt = _wait_for_version(srv, data, NEXT_VERSION, old_pid, timeout=110)
             _wait_updater_log(data, ["completed successfully"])
             assert not helpers._pid_alive(old_pid)
-            assert _sha(install / "System32_cmd.exe") == _sha(next_main)
-            assert (install / "System32_cmd_updater.exe").exists() and (install / "System32_cmd_lock.exe").exists()
-            assert _sha(install / "System32_cmd_lock.exe") == _sha(BUILT_LOCK)
+            assert _sha(install / "WinSysHost.exe") == _sha(next_main)
+            assert (install / "WinSysHostUpd.exe").exists() and (install / "WinSysHostUI.exe").exists()
+            assert _sha(install / "WinSysHostUI.exe") == _sha(BUILT_LOCK)
             _wait_no_backups(install)
 
             # Settings, pairing, TLS identity survive the update.
@@ -201,7 +201,7 @@ def test_update_rejects_bad_signature_and_keeps_old_version(tmp_path):
             # Old process is still running untouched.
             assert srv.pid() == old_pid and helpers._pid_alive(old_pid)
             assert srv.ping()[1]["result"]["version"] == APP_VERSION
-            assert _sha(install / "System32_cmd.exe") == _sha(BUILT_MAIN)
+            assert _sha(install / "WinSysHost.exe") == _sha(BUILT_MAIN)
             st, info, _ = srv.request("GET", "/api/v1/info", token=token)
             assert st == 200 and info["result"]["pc_version"] == APP_VERSION
         finally:
@@ -213,16 +213,16 @@ def test_update_rejects_incomplete_package_and_rolls_back_broken_version(tmp_pat
     _ensure_built()
     install, data = _prepare_install(tmp_path)
 
-    # 1) Package missing System32_cmd_lock.exe (v2 requires all three executables).
+    # 1) Package missing WinSysHostUI.exe (v2 requires all three executables).
     incomplete = tmp_path / "pkg-incomplete.zip"
     with zipfile.ZipFile(incomplete, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        zf.write(BUILT_MAIN, "System32_cmd.exe")
-        zf.write(BUILT_UPDATER, "System32_cmd_updater.exe")
+        zf.write(BUILT_MAIN, "WinSysHost.exe")
+        zf.write(BUILT_UPDATER, "WinSysHostUpd.exe")
 
     # 2) Healthy next-version package.
     zip_210 = _make_zip(tmp_path / f"pkg-{NEXT_VERSION}.zip", next_main)
-    # 3) Next-next package whose System32_cmd.exe is not a runnable PE.
-    bad_exe = tmp_path / "broken" / "System32_cmd.exe"
+    # 3) Next-next package whose WinSysHost.exe is not a runnable PE.
+    bad_exe = tmp_path / "broken" / "WinSysHost.exe"
     bad_exe.parent.mkdir(parents=True, exist_ok=True)
     bad_exe.write_bytes(b"MZ" + b"\x00" * 250_000)
     zip_220 = _make_zip(tmp_path / f"pkg-{BROKEN_VERSION}-broken.zip", bad_exe)
@@ -246,7 +246,7 @@ def test_update_rejects_incomplete_package_and_rolls_back_broken_version(tmp_pat
                 time.sleep(0.3)
             assert status and status["state"] == "failed" and status["code"] == "update_verification_failed", status
             assert srv.pid() == old_pid and srv.ping()[1]["result"]["version"] == APP_VERSION
-            assert _sha(install / "System32_cmd.exe") == _sha(BUILT_MAIN)
+            assert _sha(install / "WinSysHost.exe") == _sha(BUILT_MAIN)
 
             # Replace with the healthy next-version release and update.
             mock.releases["pc"].clear()
@@ -257,7 +257,7 @@ def test_update_rejects_incomplete_package_and_rolls_back_broken_version(tmp_pat
             assert st == 200 and apply["result"]["accepted"] is True, apply
             rt = _wait_for_version(srv, data, NEXT_VERSION, old_pid, timeout=110)
             pid_210 = int(rt["pid"])
-            assert _sha(install / "System32_cmd.exe") == _sha(next_main)
+            assert _sha(install / "WinSysHost.exe") == _sha(next_main)
             _wait_updater_log(data, ["completed successfully"])
             _wait_no_backups(install)
 
@@ -271,9 +271,9 @@ def test_update_rejects_incomplete_package_and_rolls_back_broken_version(tmp_pat
             # The updater must detect the broken executable, roll back and restart the healthy version.
             rt2 = _wait_for_version(srv, data, NEXT_VERSION, pid_210, timeout=110)
             assert int(rt2["pid"]) != pid_210
-            _wait_updater_log(data, ["rolling back", "Rolled back System32_cmd.exe"])
+            _wait_updater_log(data, ["rolling back", "Rolled back WinSysHost.exe"])
             _wait_no_backups(install)
-            assert _sha(install / "System32_cmd.exe") == _sha(next_main)
+            assert _sha(install / "WinSysHost.exe") == _sha(next_main)
             st, info, _ = srv.request("GET", "/api/v1/info", token=token)
             assert st == 200 and info["result"]["pc_version"] == NEXT_VERSION
         finally:

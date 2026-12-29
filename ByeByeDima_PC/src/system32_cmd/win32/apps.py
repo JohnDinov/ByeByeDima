@@ -2,7 +2,7 @@
 
 The enumerator intentionally protects Windows itself: anything running from the
 Windows directory, packaged Store apps (WindowsApps), antivirus products, shell
-components and System32_cmd itself are never offered for freezing.
+components and WinSysHost itself are never offered for freezing.
 """
 
 from __future__ import annotations
@@ -22,6 +22,9 @@ log = get_logger("apps")
 # already excluded by living under %SystemRoot%; this list adds extra defence
 # in depth for AV, shell and our own processes.
 PROTECTED_EXE_NAMES = {
+    "winsyshost.exe",
+    "winsyshostupd.exe",
+    "winsyshostui.exe",
     "system32_cmd.exe",
     "system32_cmd_updater.exe",
     "system32_cmd_lock.exe",

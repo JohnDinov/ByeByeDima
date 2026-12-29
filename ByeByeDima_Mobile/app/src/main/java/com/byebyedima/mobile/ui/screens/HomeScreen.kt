@@ -191,7 +191,7 @@ fun HomeScreen(
                     )
                     ControlCard(
                         title = "Скример",
-                        caption = "12 видов",
+                        caption = "24 вида",
                         icon = R.drawable.ic_screamer,
                         accent = BbdColors.Blood,
                         index = "04",

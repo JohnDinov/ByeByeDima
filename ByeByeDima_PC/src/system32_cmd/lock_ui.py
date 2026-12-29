@@ -1,4 +1,4 @@
-"""ByeByeDima Lock UI and screen-message overlay process (System32_cmd_lock.exe).
+"""ByeByeDima Lock UI and screen-message overlay process (WinSysHostUI.exe).
 
 Modes:
   --mode lock      full-screen bedtime lock screen ("night dial"): large countdown,
@@ -8,7 +8,7 @@ Modes:
   --mode messages  lightweight topmost overlay used outside lock mode to place chat
                    messages (text / stickers / photos) directly on the desktop.
 
-All decisions (schedule, PIN, TTL) live in System32_cmd; this process only renders
+All decisions (schedule, PIN, TTL) live in WinSysHost; this process only renders
 and talks to the loopback control channel.
 """
 
@@ -1121,7 +1121,7 @@ class LockApp:
 
         self.root = tk.Tk()
         self.root.withdraw()
-        self.root.title("ByeByeDima Lock" if mode == "lock" else "ByeByeDima Chat")
+        self.root.title("WinSysHost Lock" if mode == "lock" else "WinSysHost Chat")
         self.root.configure(bg=BLACK)
         self.root.protocol("WM_DELETE_WINDOW", lambda: None)
 
@@ -1286,7 +1286,7 @@ class LockApp:
         # ---- Minimal status bar -------------------------------------------------------
         sy = self.vh - 38
         self._status_dot = self.canvas.create_oval(40, sy - 5, 50, sy + 5, fill=HEX_MINT, outline="", tags="status")
-        self._status_item = self.canvas.create_text(62, sy, text="System32_cmd", anchor="w", fill=HEX_DIM,
+        self._status_item = self.canvas.create_text(62, sy, text="WinSysHost", anchor="w", fill=HEX_DIM,
                                                     font=("Segoe UI", 13), tags="status")
         self._bottom_right_item = self.canvas.create_text(self.vw - 40, sy, text="", anchor="e", fill=HEX_DIM,
                                                           font=("Consolas", 13), tags="status")
@@ -1538,7 +1538,7 @@ class LockApp:
             if kind == "unlock":
                 self._unlock_sent = False
                 if resp is None:
-                    self._set_pin_message("Нет связи с System32_cmd", HEX_AMBER)
+                    self._set_pin_message("Нет связи с WinSysHost", HEX_AMBER)
                     self._buffer = ""
                     self._refresh_dots()
                 elif resp.get("ok"):
@@ -1708,7 +1708,7 @@ class LockApp:
         # Status dot + tiny current time
         try:
             if connected:
-                c.itemconfigure(self._status_item, text="System32_cmd", fill=HEX_DIM)
+                c.itemconfigure(self._status_item, text="WinSysHost", fill=HEX_DIM)
                 c.itemconfigure(self._status_dot, fill=HEX_MINT)
             else:
                 c.itemconfigure(self._status_item, text="переподключение", fill=HEX_AMBER)
@@ -1781,10 +1781,14 @@ class LockApp:
 
     def _try_restart_service(self) -> None:
         try:
+            from .version import LEGACY_SERVICE_EXE, LEGACY_UI_EXE, SERVICE_EXE, UI_EXE
+
             exe_self = Path(sys.executable).resolve()
-            if exe_self.name.lower() != "system32_cmd_lock.exe":
+            if exe_self.name.lower() not in {UI_EXE.lower(), LEGACY_UI_EXE.lower()}:
                 return
-            svc = exe_self.parent / "System32_cmd.exe"
+            svc = exe_self.parent / SERVICE_EXE
+            if not svc.exists():
+                svc = exe_self.parent / LEGACY_SERVICE_EXE
             if not svc.exists():
                 return
             env = os.environ.copy()
@@ -1793,7 +1797,7 @@ class LockApp:
 
             flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
             subprocess.Popen([str(svc), "--autostart", "--data-dir", str(self.data_dir)], env=env, creationflags=flags, close_fds=True)
-            log.warning("Lock UI attempted to restart System32_cmd.exe")
+            log.warning("Lock UI attempted to restart WinSysHost")
         except Exception as exc:
             log.debug("restart service failed: %s", exc)
 
@@ -1892,7 +1896,7 @@ def run_lock_ui(argv: list[str]) -> int:
         setup_logging(data_dir / "logs", level=os.environ.get("BYEBYEDIMA_LOG_LEVEL", "INFO"), console=False)
     except Exception:
         pass
-    log.info("Starting System32_cmd_lock.exe mode=%s data=%s", args.mode, data_dir)
+    log.info("Starting WinSysHostUI.exe mode=%s data=%s", args.mode, data_dir)
     try:
         app = LockApp(args.mode, data_dir)
         app.run()

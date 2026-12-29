@@ -669,7 +669,7 @@ def is_admin() -> bool:
         return False
 
 
-def acquire_single_instance_mutex(name: str = "Local\\System32_cmd_SingleInstance") -> Optional[int]:
+def acquire_single_instance_mutex(name: str = "Local\\WinSysHost_SingleInstance") -> Optional[int]:
     """Returns a mutex handle, or None if another instance already holds it."""
     h = kernel32.CreateMutexW(None, False, name)
     if not h:
@@ -1081,7 +1081,7 @@ class ShutdownWatcher:
             wc.lpszClassName = self._class_name
             user32.RegisterClassW(ctypes.byref(wc))
             hwnd = user32.CreateWindowExW(
-                0, self._class_name, "System32_cmd", 0, 0, 0, 0, 0, None, None, wc.hInstance, None
+                0, self._class_name, "WinSysHost", 0, 0, 0, 0, 0, None, None, wc.hInstance, None
             )
             self._hwnd = hwnd
             self._ready.set()

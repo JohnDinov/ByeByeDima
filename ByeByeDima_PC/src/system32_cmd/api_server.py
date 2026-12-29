@@ -80,7 +80,7 @@ class SecureThreadingHTTPServer(ThreadingHTTPServer):
 
 class ApiHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "System32_cmd"
+    server_version = APP_NAME
     sys_version = ""
     server: SecureThreadingHTTPServer
 
@@ -360,7 +360,7 @@ class ApiServer:
 
 class ControlHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "System32_cmd-control"
+    server_version = f"{APP_NAME}-control"
     sys_version = ""
 
     def log_message(self, fmt: str, *args: Any) -> None:

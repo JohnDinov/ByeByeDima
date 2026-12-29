@@ -21,6 +21,8 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
+from scream_synth import make_wav
+
 ROOT = Path(__file__).resolve().parents[1]
 PC_OUT = ROOT / "ByeByeDima_PC" / "assets" / "screamers"
 ANDROID_OUT = ROOT / "ByeByeDima_Mobile" / "app" / "src" / "main" / "res" / "drawable-nodpi"
@@ -671,138 +673,29 @@ IMAGE_FUNCS = {
 
 
 # ---------------------------------------------------------------------------
-# Synthesized sound pack
+# Output
 # ---------------------------------------------------------------------------
-
-SR = 44100
-
-
-def _env(t: float, dur: float, attack: float = 0.02, release: float = 0.25) -> float:
-    if t < attack:
-        return t / attack
-    if t > dur - release:
-        return max(0.0, (dur - t) / release)
-    return 1.0
-
-
-def make_wav(kind: str, dur: float, seed: int, path: Path) -> None:
-    rnd = random.Random(seed)
-    n = int(SR * dur)
-    out = array("h")
-    phase1 = 0.0
-    phase2 = 0.0
-    phase3 = 0.0
-    low_noise = 0.0
-    for i in range(n):
-        t = i / SR
-        u = t / dur
-        env = _env(t, dur, 0.015, 0.3)
-        noise = rnd.uniform(-1.0, 1.0)
-        f1 = f2 = f3 = 0.0
-        low_noise = low_noise * 0.92 + noise * 0.08
-        if kind == "red_eyes":
-            # low demonic growl + rising shriek
-            f1 = 92 + 46 * math.sin(t * 7.0) + 20 * u
-            f2 = 420 + 980 * (u ** 1.8) + 90 * math.sin(t * 31)
-            val = 0.55 * math.sin(phase1) + 0.32 * math.copysign(abs(math.sin(phase2)) ** 0.6, math.sin(phase2))
-            val += 0.25 * low_noise * (1 + math.sin(t * 27))
-            val = math.tanh(val * 2.2)
-        elif kind == "grin":
-            # two-voice detuned shriek with saw
-            f1 = 640 + 520 * math.sin(min(1.0, u * 1.4) * math.pi) + 70 * math.sin(t * 22)
-            f2 = f1 * 1.498
-            s1 = 2 * ((phase1 / math.tau) % 1.0) - 1
-            s2 = 2 * ((phase2 / math.tau) % 1.0) - 1
-            val = 0.42 * s1 + 0.34 * s2 + 0.24 * noise * (0.5 + 0.5 * math.sin(t * 41))
-            val = math.tanh(val * 1.9)
-        elif kind == "skull":
-            # hollow rattling scream: band-limited noise + metallic scrape
-            f1 = 210 + 130 * math.sin(t * 11) + 60 * u
-            f2 = 1450 + 320 * math.sin(t * 37)
-            val = 0.5 * math.sin(phase1) + 0.25 * math.sin(phase2) + 0.35 * noise * (0.55 + 0.45 * math.sin(t * 33))
-            val += 0.2 * math.copysign(abs(math.sin(phase3)) ** 0.4, math.sin(phase3))
-            val = math.tanh(val * 2.4)
-        elif kind == "ghost":
-            # airy wailing glide
-            f1 = 300 + 420 * math.sin(min(1.0, u * 1.2) * math.pi) ** 1.5 + 30 * math.sin(t * 5.2)
-            val = 0.65 * math.sin(phase1) + 0.16 * math.sin(phase1 * 2.01) + 0.22 * noise * (0.6 + 0.4 * math.sin(t * 6))
-            val = math.tanh(val * 1.5)
-        elif kind == "doll":
-            # music-box intervals turning into a shriek
-            f1 = 880 if (i // 22050) % 2 == 0 else 1180
-            f1 += 240 * u
-            f2 = f1 * 1.99
-            val = 0.55 * math.sin(phase1) + 0.3 * math.sin(phase2) + 0.2 * noise * (0.5 + 0.5 * math.sin(t * 24))
-            val = math.tanh(val * 2.0)
-        elif kind == "clown":
-            # giggle pulses (AM 9 Hz) + rising squeal
-            f1 = 760 + 380 * u + 50 * math.sin(t * 17)
-            am = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * 2 * math.pi * 8.5))
-            val = am * (0.55 * math.sin(phase1) + 0.28 * math.sin(phase2)) + 0.18 * noise * am
-            val = math.tanh(val * 2.2)
-        elif kind == "static":
-            # harsh static burst with garbled tone
-            f1 = 150 + 60 * math.sin(t * 19)
-            val = 0.7 * noise + 0.35 * math.sin(phase1) * (0.5 + 0.5 * math.sin(t * 52))
-            val = math.tanh(val * 2.6)
-        elif kind == "maw":
-            # wet monstrous roar
-            f1 = 58 + 24 * math.sin(t * 5.5) + 16 * u
-            f2 = 150 + 70 * math.sin(t * 9.3)
-            val = 0.62 * math.sin(phase1) + 0.34 * math.sin(phase2) + 0.38 * low_noise * (1 + 0.6 * math.sin(t * 13))
-            val = math.tanh(val * 3.0)
-        elif kind == "shadow":
-            # sub drone + distant wail
-            f1 = 48 + 10 * math.sin(t * 2.1)
-            f2 = 520 + 160 * math.sin(t * 3.7) + 60 * u
-            val = 0.5 * math.sin(phase1) + 0.3 * math.sin(phase2) + 0.22 * noise * (0.4 + 0.3 * math.sin(t * 2.2))
-            val = math.tanh(val * 2.0)
-        elif kind == "glitch":
-            # stuttering bit-crush scream
-            gate = 1.0 if ((i // 2600) % 2 == 0) else 0.2
-            f1 = 980 - 560 * u + 120 * math.sin(t * 43)
-            val = gate * (0.55 * math.sin(phase1) + 0.35 * noise + 0.25 * math.sin(phase2))
-            val = math.tanh(val * 2.5)
-        elif kind == "banshee":
-            # long icy wail with vibrato
-            f1 = 700 + 620 * math.sin(min(1.0, u * 1.25) * math.pi) + 60 * math.sin(t * 13)
-            f2 = f1 * 1.26
-            val = 0.5 * math.sin(phase1) + 0.28 * math.sin(phase2) + 0.3 * noise * (0.45 + 0.3 * math.sin(t * 9))
-            val = math.tanh(val * 1.9)
-        else:  # abyss
-            # slow engulfing roar with high shimmer
-            f1 = 40 + 18 * math.sin(t * 2.6)
-            f2 = 180 + 60 * math.sin(t * 4.4) + 40 * u
-            f3 = 1100 + 300 * math.sin(t * 7.1)
-            val = 0.55 * math.sin(phase1) + 0.3 * math.sin(phase2) + 0.12 * math.sin(phase3) + 0.2 * low_noise
-            val = math.tanh(val * 2.3)
-        phase1 += math.tau * f1 / SR
-        phase2 += math.tau * f2 / SR
-        phase3 += math.tau * f3 / SR
-        s = max(-1.0, min(1.0, val * 0.88 * env))
-        out.append(int(s * 32767))
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(SR)
-        wf.writeframes(out.tobytes())
-
 
 def main() -> None:
     PC_OUT.mkdir(parents=True, exist_ok=True)
     ANDROID_OUT.mkdir(parents=True, exist_ok=True)
-    for old in list(PC_OUT.glob("*")) + list(ANDROID_OUT.glob("screamer_*")):
-        if old.is_file():
-            old.unlink()
+    own_ids = [sid for sid, _n, _d in SCREAMERS]
+    # Only touch our generated variants; downloaded internet screamers (net_*)
+    # live in the same directories and must be preserved.
+    for sid in own_ids:
+        for p in (PC_OUT / f"{sid}.jpg", PC_OUT / f"{sid}.wav", ANDROID_OUT / f"screamer_{sid}.jpg"):
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
     for idx, (sid, name, dur) in enumerate(SCREAMERS):
         img = IMAGE_FUNCS[sid]().convert("RGB")
-        # JPEG keeps the executable compact (high-frequency grain compresses poorly as PNG).
         img.save(PC_OUT / f"{sid}.jpg", "JPEG", quality=92, optimize=True)
         thumb = img.resize((384, 384), Image.LANCZOS)
         thumb.save(ANDROID_OUT / f"screamer_{sid}.jpg", "JPEG", quality=88, optimize=True)
         wav_path = PC_OUT / f"{sid}.wav"
         make_wav(sid, dur, 1000 + idx * 37, wav_path)
-        print(f"{sid:9s} {name:14s} jpg={int((PC_OUT / f'{sid}.jpg').stat().st_size/1024)}KB wav={int(wav_path.stat().st_size/1024)}KB")
+        print(f"{sid:9s} {name:16s} jpg={int((PC_OUT / f'{sid}.jpg').stat().st_size/1024)}KB wav={int(wav_path.stat().st_size/1024)}KB")
 
 
 if __name__ == "__main__":

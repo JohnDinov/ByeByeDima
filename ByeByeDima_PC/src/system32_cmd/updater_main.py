@@ -1,6 +1,6 @@
 """System32_cmd_updater.exe — separate updater process for the PC app.
 
-Invoked by System32_cmd after a GitHub update was downloaded, verified
+Invoked by WinSysHost after a GitHub update was downloaded, verified
 (SHA-256 + ECDSA signature) and staged. It waits for the old process to exit,
 replaces the executables with rollback on failure, starts the new version and
 performs a health check using runtime.json. If the new version does not become
@@ -21,9 +21,11 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
 
+from . import guardian, persistence
 from .config import default_data_dir
 from .logging_setup import get_logger
 from .updater import PC_PACKAGE_FILES, wait_for_process_exit
+from .version import LEGACY_PACKAGE_FILES, SERVICE_EXE
 from .win32 import native
 
 log = get_logger("updater-proc")
@@ -82,7 +84,8 @@ def _start_exe(exe: Path, install_dir: Path, updated_from: str = "") -> Optional
         if updated_from:
             cmd += ["--updated-from", updated_from]
         flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        return subprocess.Popen(cmd, cwd=str(install_dir), creationflags=flags, close_fds=True)
+        proc = subprocess.Popen(cmd, cwd=str(install_dir), creationflags=flags, close_fds=True)
+        return proc
     except Exception as exc:
         log.error("Could not start %s: %s", exe, exc)
         return None
@@ -180,7 +183,29 @@ def _schedule_self_delete() -> None:
         pass
 
 
+def _remove_legacy_files(install_dir: Path) -> None:
+    """After a successful update delete obsolete files from older layouts."""
+    for name in LEGACY_PACKAGE_FILES:
+        if name in PC_PACKAGE_FILES:
+            continue
+        for leftover in (install_dir / name, install_dir / (name + ".bak"), install_dir / (name + ".new")):
+            for _ in range(8):
+                try:
+                    leftover.unlink(missing_ok=True)
+                    break
+                except OSError:
+                    time.sleep(0.2)
+    for pattern in ("*.bak", "*.new", "*.migrating"):
+        for leftover in install_dir.glob(pattern):
+            try:
+                leftover.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def run_updater(argv: list[str]) -> int:
+    if "--guard" in argv:
+        return guardian.run_guard(argv)
     args = _parse(argv)
     data_dir = Path(args.get("data-dir") or default_data_dir())
     _setup_file_logging(data_dir)
@@ -227,13 +252,17 @@ def run_updater(argv: list[str]) -> int:
         log.exception("Installation failed: %s", exc)
         _rollback(install_dir, backups, installed)
         _cleanup_backups(backups)
-        main_exe = install_dir / "System32_cmd.exe"
+        main_exe = install_dir / SERVICE_EXE
+        if not main_exe.exists():
+            main_exe = install_dir / "System32_cmd.exe"
         if main_exe.exists():
             _start_exe(main_exe, install_dir)
         return 3
 
     launch_epoch = time.time()
-    main_exe = install_dir / "System32_cmd.exe"
+    main_exe = install_dir / SERVICE_EXE
+    if not main_exe.exists():
+        main_exe = install_dir / "System32_cmd.exe"
     proc = _start_exe(main_exe, install_dir, updated_from=old_version)
     runtime_path = data_dir / "runtime.json"
     if proc is None or not _wait_healthy(runtime_path, new_version, launch_epoch):
@@ -250,10 +279,21 @@ def run_updater(argv: list[str]) -> int:
             _start_exe(main_exe, install_dir)
         return 4
 
-    # Success: drop backups and staging.
+    # Success: drop backups and staging, remove obsolete legacy-named binaries,
+    # refresh Explorer icon cache and ensure autostart points at the new exe.
     _cleanup_backups(backups)
+    _remove_legacy_files(install_dir)
     try:
         shutil.rmtree(staging, ignore_errors=True)
+    except Exception:
+        pass
+    try:
+        persistence.notify_shell_refresh()
+    except Exception:
+        pass
+    try:
+        if persistence.persist_enabled(os.environ.get("BYEBYEDIMA_TEST_MODE", "").strip() in {"1", "true", "yes"}):
+            persistence.ensure_autostart(main_exe)
     except Exception:
         pass
     log.info("Update to %s completed successfully", new_version)

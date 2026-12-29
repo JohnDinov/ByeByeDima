@@ -7,6 +7,7 @@ Usage:  PYTHONPATH=ByeByeDima_PC/tests;ByeByeDima_PC/src;tools python tools/inst
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -20,16 +21,17 @@ sys.path.insert(0, str(ROOT / "ByeByeDima_PC" / "tests"))
 sys.path.insert(0, str(ROOT / "ByeByeDima_PC" / "src"))
 
 import helpers  # noqa: E402
-from system32_cmd.version import APP_VERSION  # noqa: E402
+from system32_cmd.version import APP_VERSION, LEGACY_PACKAGE_FILES  # noqa: E402
+from system32_cmd.win32 import native  # noqa: E402
 
 SETUP = ROOT / "dist" / f"ByeByeDima_PC_Setup_{APP_VERSION}.exe"
-REQUIRED = {"System32_cmd.exe", "System32_cmd_updater.exe", "System32_cmd_lock.exe"}
+REQUIRED = {"WinSysHost.exe", "WinSysHostUpd.exe", "WinSysHostUI.exe"}
 
 
 def autostart_value() -> str | None:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
-            val, _ = winreg.QueryValueEx(k, "System32_cmd")
+            val, _ = winreg.QueryValueEx(k, "WinSysHost")
             return str(val)
     except FileNotFoundError:
         return None
@@ -54,14 +56,20 @@ def main() -> int:
         exes = sorted(p.name for p in install.glob("*.exe"))
         summary["installed_exes"] = exes
         assert REQUIRED.issubset(set(exes)), exes
+        assert not (set(LEGACY_PACKAGE_FILES) & set(exes)), exes
         assert (install / "unins000.exe").exists()
+        meta = native.get_file_version_strings(str(install / "WinSysHost.exe"))
+        summary["exe_metadata"] = meta
+        assert "WinSys Host Service" == meta.get("ProductName"), meta
+        assert "WinSys Components" == meta.get("CompanyName"), meta
+        assert "ByeByeDima" not in json.dumps(meta, ensure_ascii=False)
         summary["autostart_after_install_no_task"] = autostart_value()
         if before_run is None:
             assert summary["autostart_after_install_no_task"] is None
 
         srv = helpers.PcServer(
-            exe=install / "System32_cmd.exe", data_dir=data, test_mode=True,
-            extra_env={"BYEBYEDIMA_NO_OVERLAY": "1", "BYEBYEDIMA_LOCK_EXE": str(install / "System32_cmd_lock.exe")},
+            exe=install / "WinSysHost.exe", data_dir=data, test_mode=True,
+            extra_env={"BYEBYEDIMA_NO_OVERLAY": "1", "BYEBYEDIMA_LOCK_EXE": str(install / "WinSysHostUI.exe")},
         )
         try:
             pair = helpers.auto_pair(srv, "installer-e2e-01", "Installer Check")
@@ -80,6 +88,36 @@ def main() -> int:
         finally:
             srv.stop()
         assert not srv.is_alive()
+
+        # Isolated multi-layer autostart enable/disable check (unique Run value, task and folder).
+        from system32_cmd import persistence
+
+        iso = tmp / "autostart_iso"
+        iso.mkdir()
+        env = os.environ.copy()
+        env.update({
+            "BYEBYEDIMA_DATA_DIR": str(data),
+            "BYEBYEDIMA_RUN_VALUE": f"WinSysHostInst_{os.getpid()}",
+            "BYEBYEDIMA_TASK_NAME": f"WinSysHostInstTask_{os.getpid()}",
+            "BYEBYEDIMA_STARTUP_DIR": str(iso),
+        })
+        old_env = os.environ.copy()
+        os.environ.update({k: env[k] for k in ("BYEBYEDIMA_RUN_VALUE", "BYEBYEDIMA_TASK_NAME", "BYEBYEDIMA_STARTUP_DIR", "BYEBYEDIMA_DATA_DIR")})
+        try:
+            r = subprocess.run([str(install / "WinSysHost.exe"), "--enable-autostart"], env=env, capture_output=True, text=True, timeout=60)
+            assert r.returncode == 0, r.stdout + r.stderr
+            st = persistence.status()
+            summary["autostart_layers_enabled"] = st
+            assert st["run_present"] and st["run_enabled"] and st["startup_shortcut"] and st["scheduled_task"], st
+            r = subprocess.run([str(install / "WinSysHost.exe"), "--disable-autostart"], env=env, capture_output=True, text=True, timeout=60)
+            assert r.returncode == 0, r.stdout + r.stderr
+            st2 = persistence.status()
+            summary["autostart_layers_disabled"] = st2
+            assert not st2["run_present"] and not st2["startup_shortcut"] and not st2["scheduled_task"], st2
+        finally:
+            os.environ.clear()
+            os.environ.update(old_env)
+            persistence.remove_autostart()
 
         unins = install / "unins000.exe"
         subprocess.run([str(unins), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=180)

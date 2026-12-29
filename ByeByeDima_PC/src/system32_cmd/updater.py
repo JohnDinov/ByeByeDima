@@ -30,7 +30,7 @@ from typing import Any, Callable, Optional
 
 from .logging_setup import get_logger
 from .security import is_newer, parse_version, sha256_file_hex, utc_now_iso, verify_file_signature
-from .version import APP_VERSION, PRODUCT_NAME
+from .version import APP_VERSION, LEGACY_PACKAGE_FILES, PACKAGE_FILES, PRODUCT_NAME, SERVICE_EXE
 
 log = get_logger("updater")
 
@@ -45,7 +45,11 @@ GITHUB_PROD_HOSTS = {
     "github-releases.githubusercontent.com",
 }
 LOCAL_TEST_HOSTS = {"127.0.0.1", "localhost", "::1", "10.0.2.2"}
-PC_PACKAGE_FILES = ("System32_cmd.exe", "System32_cmd_updater.exe", "System32_cmd_lock.exe")
+PC_PACKAGE_FILES = PACKAGE_FILES
+# Update packages keep the legacy entry names so the 2.2.0 updater (which only
+# understands System32_cmd*.exe) can install 2.3.0; current updaters map them
+# straight to the new WinSysHost* filenames at staging time.
+PC_PACKAGE_ALIASES = dict(zip(PACKAGE_FILES, LEGACY_PACKAGE_FILES))
 USER_AGENT = f"{PRODUCT_NAME}-PC-Updater/{APP_VERSION}"
 MAX_MANIFEST_BYTES = 512 * 1024
 MAX_PACKAGE_BYTES = 256 * 1024 * 1024
@@ -389,9 +393,12 @@ def stage_pc_update(zip_path: Path, staging_dir: Path) -> dict[str, Path]:
         with zipfile.ZipFile(zip_path) as zf:
             names = set(zf.namelist())
             for required in PC_PACKAGE_FILES:
-                if required not in names:
+                entry = required
+                if entry not in names:
+                    entry = PC_PACKAGE_ALIASES.get(required, required)
+                if entry not in names:
                     raise UpdateError("update_verification_failed", f"В пакете обновления отсутствует {required}")
-                info = zf.getinfo(required)
+                info = zf.getinfo(entry)
                 if info.file_size <= 0 or info.file_size > 128 * 1024 * 1024:
                     raise UpdateError("update_verification_failed", "Некорректный размер файла в пакете обновления")
                 out = staging_dir / required

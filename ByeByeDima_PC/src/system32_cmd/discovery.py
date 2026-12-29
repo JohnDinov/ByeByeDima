@@ -1,7 +1,7 @@
 """UDP broadcast discovery responder.
 
 Android broadcasts {"app":"ByeByeDima","type":"discover","v":1,"nonce":...}
-to UDP 47821. System32_cmd answers unicast with its TCP API port, name,
+to UDP 47821. WinSysHost answers unicast with its TCP API port, name,
 version and TLS fingerprint.
 """
 
@@ -28,7 +28,9 @@ class DiscoveryResponder:
         tls_fp: str,
         name: Optional[str] = None,
         version: str = APP_VERSION,
+        host: str = "0.0.0.0",
     ):
+        self.host = host
         self.port = port
         self.api_port = api_port
         self.pc_id = pc_id
@@ -48,7 +50,7 @@ class DiscoveryResponder:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         except OSError:
             pass
-        sock.bind(("0.0.0.0", self.port))
+        sock.bind((self.host, self.port))
         sock.settimeout(0.5)
         self._sock = sock
         self._stop.clear()

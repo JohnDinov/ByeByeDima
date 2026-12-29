@@ -1,4 +1,4 @@
-# ByeByeDima — протокол взаимодействия PC ↔ Mobile (v2.0.0, API v2)
+# ByeByeDima — протокол взаимодействия PC ↔ Mobile (v2.3.0, API v2)
 
 ## 1. Сеть и обнаружение
 
@@ -6,7 +6,7 @@
 |---|---|---|
 | UDP discovery | `47821/udp` | Обнаружение ПК в локальной сети (broadcast) |
 | HTTPS API | `47822/tcp` | Управление компьютером (TLS 1.2/1.3, JSON) |
-| Loopback control | `127.0.0.1:<эфемерный>` | Локальные команды CLI и канал `System32_cmd_lock.exe`; токен в `runtime.json` |
+| Loopback control | `127.0.0.1:<эфемерный>` | Локальные команды CLI и канал `WinSysHostUI.exe`; токен в `runtime.json` |
 
 ### UDP discovery
 
@@ -25,7 +25,7 @@
 
 ## 2. Транспорт и доверие
 
-* ПК при первом запуске генерирует постоянный самоподписанный сертификат **ECDSA P-256** (`%LOCALAPPDATA%\System32_cmd\tls\cert.pem`).
+* ПК при первом запуске генерирует постоянный самоподписанный сертификат **ECDSA P-256** (`%LOCALAPPDATA%\WinSysHost\tls\cert.pem`).
 * После автоматического сопряжения телефон **пинит** сертификат по SHA-256 (`X509TrustManager`); подключение к другому сертификату невозможно (`tls_mismatch`).
 * Каждое сопряжённое устройство получает случайный bearer-токен (256 бит). На ПК хранится только его `SHA-256(token)` в `devices.json`.
 * Все защищённые запросы: `Authorization: Bearer <token>`.
@@ -40,7 +40,7 @@
 
 ```json
 {
-  "app": "System32_cmd", "product": "ByeByeDima", "api": 2, "version": "2.0.0",
+  "app": "WinSysHost", "product": "ByeByeDima", "api": 2, "version": "2.3.0",
   "pc_id": "<uuid>", "name": "<hostname>", "auto_pair": true, "pair_protocol": 2,
   "nonce": "<echo>", "proof": "<hex>"
 }
@@ -113,7 +113,7 @@
 * Заморозка приостанавливает **только исходные** процессы, скрывает их окна и запоминает их. Наблюдатель (интервал 100 мс) считает любой новый процесс того же приложения попыткой запуска: скрывает окна и немедленно завершает процесс (`TerminateProcess`). Попытки запуска **никогда не приостанавливаются и не ставятся в очередь**, поэтому после разморозки не открывается «пачка» окон.
 * Разморозка возобновляет только записанные исходные процессы и восстанавливает их окна; ничего не запускает.
 * Одновременно с приложением выполняется только одна операция: повторный запрос во время операции получает `409 operation_in_progress`. Повторный `{"frozen": true}` для уже замороженного приложения идемпотентен (`changed: false`).
-* Защищённые процессы (`System32_cmd.exe`, `System32_cmd_lock.exe`, оболочка, антивирусы, `WindowsApps`) никогда не показываются и не замораживаются.
+* Защищённые процессы (`WinSysHost.exe`, `WinSysHostUI.exe`, оболочка, антивирусы, `WindowsApps`) никогда не показываются и не замораживаются.
 * Ошибки: `app_not_found` (404), `protected_app` (403), `access_denied` (403, приложение запущено от администратора), `operation_in_progress` (409), `freeze_failed` (500).
 
 ### ByeByeDima Lock
@@ -144,16 +144,16 @@
 
 `POST /lock/cancel` — отменяет запланированную блокировку или снимает активную (`finished`, `reason=cancelled_by_phone`).
 
-**Исполнение на ПК.** Служба `System32_cmd.exe` хранит расписание в SQLite (`kv.lock_state`) и запускает отдельный процесс `System32_cmd_lock.exe --mode lock`. Экран блокировки:
+**Исполнение на ПК.** Служба `WinSysHost.exe` хранит расписание в SQLite (`kv.lock_state`) и запускает отдельный процесс `WinSysHostUI.exe --mode lock`. Экран блокировки:
 * полноэкранное topmost-окно на весь виртуальный экран в стиле «ночной стол»: тёмный фон с мерцающими звёздами и полумесяцем, серифный заголовок «Пора спать.» (Playfair Display, кириллица), круговая шкала с 60 делениями, янтарная дуга прогресса и бегущая метка, крупный табличный обратный отсчёт (Manrope), PIN-панель с круглыми клавишами; сообщения чата — текст, стикеры и фото — появляются как отдельные карточки поверх фона;
 * скрывает панель задач и не даёт переключиться (хук клавиатуры блокирует Win, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+F4, Ctrl+Shift+Esc); **не блокирует Ctrl+Alt+Del, экран безопасности Windows и восстановление системы**;
 * экранная клавиатура PIN + ввод с физической клавиатуры (PIN или аварийный код владельца из `RECOVERY.txt`, нормализуется без учёта регистра и дефисов);
 * 5 неверных попыток за 120 с → блокировка ввода на 30 с;
 * переживает перезагрузку: при следующем запуске служба видит активное расписание в SQLite и снова включает блокировку;
-* аварийные выходы: PIN, код из `RECOVERY.txt`, команда с телефона, окончание расписания, `System32_cmd.exe --emergency-unlock` (онлайн или офлайн), `--stop`/`--uninstall`;
+* аварийные выходы: PIN, код из `RECOVERY.txt`, команда с телефона, окончание расписания, `WinSysHost.exe --emergency-unlock` (онлайн или офлайн), `--stop`/`--uninstall`;
 * fail-safe: если UI блокировки падает более 8 раз за 60 с (или служба недоступна дольше 45 с), блокировка снимается автоматически (`failsafe_unlock`), чтобы владелец никогда не остался заперт.
 
-**Loopback-канал для `System32_cmd_lock.exe`** (заголовок `X-Control-Token` из `runtime.json`): `GET /lock/ui-state`, `GET /lock/state`, `POST /lock/ui-unlock {secret}`, `POST /lock/ui-shown {ids}`, `POST /lock/emergency-unlock`, `POST /lock/cancel`, `POST /stop`, `POST /uninstall`, `GET /status`.
+**Loopback-канал для `WinSysHostUI.exe`** (заголовок `X-Control-Token` из `runtime.json`): `GET /lock/ui-state`, `GET /lock/state`, `POST /lock/ui-unlock {secret}`, `POST /lock/ui-shown {ids}`, `POST /lock/emergency-unlock`, `POST /lock/cancel`, `POST /stop`, `POST /uninstall`, `GET /status`.
 
 ### Чат (v2.1: текст, стикеры, фото, настраиваемый TTL)
 
@@ -174,7 +174,7 @@
 * `id` — 32 hex; `delivered_at = created_at`; `status: "delivered"`.
 * `GET /chat/settings` → `{ttl_sec, ttl_min, ttl_max, text_scale_min, text_scale_max, stickers}`. `POST /chat/settings {"ttl_sec": N}` сохраняет TTL по умолчанию в `kv.chat_ttl_sec`; это значение также в `message_ttl_sec` у `/lock/state` и `/lock/ui-state`.
 * Когда процесс отображения реально создал окно сообщения, он отправляет `POST /lock/ui-shown {ids}` → `shown_at` заполняется, `status: "shown"`.
-* Вне активной блокировки сообщения показывает topmost-оверлей `System32_cmd_lock.exe --mode messages` (прозрачное окно на сообщение). Во время активной блокировки сообщения рисует основной экран блокировки: тёмный «ночной» фон, круглая шкала-таймер, PIN-панель; текст/стикеры/фото размещаются в колонках слева и справа от PIN-панели, не перекрывая её и друг друга; у каждого сообщения собственный TTL и плавное появление/исчезновение.
+* Вне активной блокировки сообщения показывает topmost-оверлей `WinSysHostUI.exe --mode messages` (прозрачное окно на сообщение). Во время активной блокировки сообщения рисует основной экран блокировки: тёмный «ночной» фон, круглая шкала-таймер, PIN-панель; текст/стикеры/фото размещаются в колонках слева и справа от PIN-панели, не перекрывая её и друг друга; у каждого сообщения собственный TTL и плавное появление/исчезновение.
 * `GET /chat/messages?limit=200&since=<unix>` возвращает сообщения в хронологическом порядке: `{id, kind, text, sticker, text_scale, ttl_sec, has_image, image_url, created_at, delivered_at, shown_at, status, image_url}`; старые текстовые клиенты читают `text`/`status`/`ttl_sec`.
 * Миграция v2.0.0 → v2.1: при открытии SQLite-базы колонки `kind, sticker, media_file, text_scale, ttl_sec` добавляются в существующую `chat_messages` автоматически (старые сообщения получают `kind='text'`, `ttl_sec=120`).
 * Ошибки: `invalid_request` (400), `invalid_ttl` (400), `not_found` (404), `unauthorized` (401).
@@ -197,17 +197,20 @@
 * Ответ: прежние поля (`playing, app, exe, method, foreground, minimized, total_minimized`) + `mode, username, place_id, place_name`; для `place`/`account_place` также `launch_url`.
 * Базовые URL API можно подменить для тестов: `BYEBYEDIMA_ROBLOX_USERS_API`, `BYEBYEDIMA_ROBLOX_GAMES_API`.
 
-### Скримеры (v2.2)
+### Скримеры (v2.2, расширено в 2.3)
 
-`GET /screamers` → `{"items": [{"id":"red_eyes","name":"Красные глаза","duration_sec":3.4}, ...], "active": false, "last": null}`. Всего 12 вариантов: `red_eyes, grin, skull, ghost, doll, clown, static, maw, shadow, glitch, banshee, abyss`.
+`GET /screamers` → `{"items": [{"id":"red_eyes","name":"Красные глаза","duration_sec":3.4,"source":"generated"}, ...], "active": false, "last": null}`. Всего **24** варианта:
+
+* 12 сгенерированных (`source: "generated"`, id без префикса): `red_eyes, grin, skull, ghost, doll, clown, static, maw, shadow, glitch, banshee, abyss`;
+* 12 скачанных из интернета (`source: "internet"`, id `net_*`): `net_orlok, net_phantom, net_caligari, net_haxan, net_scream, net_ghost_photo, net_goya, net_nightmare, net_demon, net_skull, net_clown, net_zombies`.
 
 `POST /screamers/trigger` → `{"id": "skull"}`:
 
-* Неизвестный id → `404 screamer_not_found`; отсутствие `System32_cmd_lock.exe` → `503 screamer_unavailable`.
-* Служба запускает отдельный процесс `System32_cmd_lock.exe --mode screamer --id <id> --data-dir ...` (предыдущий скример останавливается, два одновременно не работают). Ответ: `{id, name, duration_sec, started_at, volume_max: true, fullscreen: true, pid}`; `screamer_active` есть в `/info` и `/state`.
-* Процесс скримера: сохраняет текущую громкость, переводит основной аудиовыход Windows в 100 % и снимает mute (Win32 Core Audio, `IAudioEndpointVolume`), проигрывает синтезированный WAV (44.1 кГц, моно) и показывает topmost-окно на весь виртуальный экран: кадры `assets/screamers/<id>.jpg` с зумом, инверсией, красной вспышкой, дрожанием и стробом; через `duration_sec` (2.8–4.1 с) звук останавливается, громкость и mute восстанавливаются, окно закрывается. `Esc` или клик закрывают досрочно. Файл-маркер `<data_dir>/screamer_active.json` (`expires_at`) не даёт экрану блокировки перехватывать фокус у скримера.
+* Неизвестный id → `404 screamer_not_found`; отсутствие `WinSysHostUI.exe` → `503 screamer_unavailable`.
+* Служба запускает отдельный процесс `WinSysHostUI.exe --mode screamer --id <id> --data-dir ...` (предыдущий скример останавливается, два одновременно не работают). Ответ: `{id, name, duration_sec, source, started_at, volume_max: true, fullscreen: true, pid}`; `screamer_active` есть в `/info` и `/state`.
+* Процесс скримера: сохраняет текущую громкость, переводит основной аудиовыход Windows в 100 % и снимает mute (Win32 Core Audio, `IAudioEndpointVolume`), проигрывает WAV (44.1 кГц, моно) и показывает topmost-окно на весь виртуальный экран: кадры `assets/screamers/<id>.jpg` с зумом, инверсией, красной вспышкой, дрожанием и стробом; через `duration_sec` (2.8–4.2 с) звук останавливается, громкость и mute восстанавливаются, окно закрывается. `Esc` или клик закрывают досрочно. Файл-маркер `<data_dir>/screamer_active.json` (`expires_at`) не даёт экрану блокировки перехватывать фокус у скримера.
 * В тестовом режиме (`BYEBYEDIMA_TEST_MODE=1` сервиса) дочернему процессу передаётся `BYEBYEDIMA_SCREAMER_TEST=1`: длительность укорачивается до 1,5 с, звук и изменение громкости пропускаются (окно и маркер реальные).
-* Ассеты генерируются `tools/make_screamers.py` (PIL + stdlib `wave`), без внешних файлов; мобильные превью — `res/drawable-nodpi/screamer_<id>.jpg`.
+* 12 собственных ассетов генерируются `tools/make_screamers.py` + `tools/scream_synth.py` (формантный синтез крика, без внешних файлов). 12 интернет-ассетов скачиваются и обрабатываются `tools/fetch_internet_screamers.py` (Wikimedia Commons PD/CC0 + OpenGameArt CC0; источники — `docs/SCREAMER_SOURCES.md`). Мобильные превью — `res/drawable-nodpi/screamer_<id>.jpg`.
 
 ### Экранное время
 
@@ -266,11 +269,11 @@
 * Ошибки: `roblox_not_installed` (404, Roblox Player не установлен), `roblox_launch_failed` (502), `roblox_window_not_found` (504/404 — окно не появилось).
 * `POST /play/restore` → `{ "restored": N, "playing": false }`; Roblox не закрывается.
 
-### Обновления (без изменений канала)
+### Обновления (v2.3: новые имена + миграция)
 
 `POST /update/check` → `{configured, available, current_version, latest_version, release_tag, notes, published_at, size}` либо `update_check_failed` (502). `POST /update/apply` → `{ "accepted": true, "state": "checking" }`. `GET /update/status` → `{state, progress, version, error, code}`.
 
-`state`: `idle` | `checking` | `downloading` | `verifying` | `installing` | `failed`. Пакет обновления ПК v2 содержит **три** exe: `System32_cmd.exe`, `System32_cmd_updater.exe`, `System32_cmd_lock.exe`. После `installing` ПК заменяет файлы, перезапускается и снова появляется в сети; при ошибке откатывается на предыдущую версию; настройки, сопряжение и TLS-сертификат сохраняются.
+`state`: `idle` | `checking` | `downloading` | `verifying` | `installing` | `failed`. Пакет обновления ПК v2.3.0 содержит **три** exe: `WinSysHost.exe`, `WinSysHostUpd.exe`, `WinSysHostUI.exe`. Внутри ZIP 2.3.0 записи названы по-старому (`System32_cmd*.exe`) только для совместимости с обновлятором 2.2.0; обновлятор 2.3.0+ распаковывает их сразу в `WinSysHost*`. После `installing` ПК заменяет файлы, перезапускается и снова появляется в сети; при ошибке откатывается на предыдущую версию; настройки, сопряжение и TLS-сертификат сохраняются. При обновлении с 2.2.0 новый код переносит файлы в `Programs\WinSysHost`, данные — в `%LOCALAPPDATA%\WinSysHost`, переписывает автозагрузку/задачу/удаление и удаляет старые exe и папки.
 
 ## 5. Коды ошибок
 

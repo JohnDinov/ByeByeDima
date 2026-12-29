@@ -69,6 +69,10 @@ class PcServer:
                 "BYEBYEDIMA_DISCOVERY_PORT": str(self.discovery_port),
                 "BYEBYEDIMA_TEST_MODE": "1" if self.test_mode else "0",
                 "BYEBYEDIMA_CONSOLE_LOG": "1",
+                # Loopback-only listeners in automated tests: avoids Windows Firewall
+                # prompts on the interactive desktop that would cover the Lock UI.
+                "BYEBYEDIMA_BIND_HOST": "127.0.0.1",
+                "BYEBYEDIMA_DISCOVERY_HOST": "127.0.0.1",
             }
         )
         env.update(self.extra_env)

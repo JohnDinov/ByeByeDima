@@ -1,4 +1,4 @@
-"""PyInstaller entry point for System32_cmd_updater.exe."""
+"""PyInstaller entry point for WinSysHostUpd.exe."""
 
 import os
 import sys

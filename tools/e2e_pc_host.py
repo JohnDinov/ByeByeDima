@@ -2,7 +2,7 @@
 """E2E host for Android <-> PC integration checks (v2).
 
 * mock GitHub Releases on :8765 (PC 2.1.0 zip, optional mobile 2.0.1 APK);
-* real installed copy of System32_cmd.exe 2.0.0 + System32_cmd_lock.exe on default
+* real installed copy of WinSysHost.exe 2.0.0 + WinSysHostUI.exe on default
   ports 47822/47821 with test-mode enabled (LockWorkStation is not used by Lock v2;
   the lock screen is the real full-screen ByeByeDima Lock UI);
 * automatic pairing via the shared device-link secret (no dialog on the PC);
@@ -60,14 +60,14 @@ def wait_port_free(port: int, timeout: float = 10.0) -> None:
 def make_pc_zip() -> Path | None:
     out = ART / "mock_pc" / f"ByeByeDima_PC-{NEXT_VERSION}-win64.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
-    next_exe = TESTV / NEXT_VERSION / "dist" / "System32_cmd.exe"
+    next_exe = TESTV / NEXT_VERSION / "dist" / "WinSysHost.exe"
     if not next_exe.exists():
         print(f"[e2e host] next PC version not built ({next_exe}); PC update release skipped", flush=True)
         return None
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        zf.write(next_exe, "System32_cmd.exe")
-        zf.write(DIST / "System32_cmd_updater.exe", "System32_cmd_updater.exe")
-        zf.write(DIST / "System32_cmd_lock.exe", "System32_cmd_lock.exe")
+        zf.write(next_exe, "WinSysHost.exe")
+        zf.write(DIST / "WinSysHostUpd.exe", "WinSysHostUpd.exe")
+        zf.write(DIST / "WinSysHostUI.exe", "WinSysHostUI.exe")
     return out
 
 
@@ -91,7 +91,7 @@ def main() -> int:
         shutil.rmtree(d, ignore_errors=True)
     install.mkdir(parents=True)
     data.mkdir(parents=True)
-    for name in ("System32_cmd.exe", "System32_cmd_updater.exe", "System32_cmd_lock.exe"):
+    for name in ("WinSysHost.exe", "WinSysHostUpd.exe", "WinSysHostUI.exe"):
         shutil.copy2(DIST / name, install / name)
 
     pc_zip = make_pc_zip()
@@ -111,7 +111,7 @@ def main() -> int:
             "BYEBYEDIMA_UPDATE_API_BASE": "http://127.0.0.1:8765",
             "BYEBYEDIMA_UPDATE_REPO": "testowner/ByeByeDima",
             "BYEBYEDIMA_TEST_MODE": "1",
-            "BYEBYEDIMA_LOCK_EXE": str(install / "System32_cmd_lock.exe"),
+            "BYEBYEDIMA_LOCK_EXE": str(install / "WinSysHostUI.exe"),
             "BYEBYEDIMA_IDLE_THRESHOLD_SEC": "60",
         }
     )
@@ -120,7 +120,7 @@ def main() -> int:
         env["BYEBYEDIMA_ROBLOX_EXE"] = str(fake_roblox)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     log = open(data / "e2e_server_stdout.log", "ab")
-    proc = subprocess.Popen([str(install / "System32_cmd.exe"), "--autostart"], env=env, stdout=log, stderr=log, creationflags=flags, close_fds=True)
+    proc = subprocess.Popen([str(install / "WinSysHost.exe"), "--autostart"], env=env, stdout=log, stderr=log, creationflags=flags, close_fds=True)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if rt_path.exists():

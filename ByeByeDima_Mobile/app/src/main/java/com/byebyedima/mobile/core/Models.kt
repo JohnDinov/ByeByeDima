@@ -61,6 +61,7 @@ data class ScreamerInfo(
     val id: String,
     val name: String,
     val durationSec: Double = 3.5,
+    val source: String = "generated",
 )
 
 data class ScreamerTriggerResult(
