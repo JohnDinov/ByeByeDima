@@ -21,6 +21,7 @@ from . import embedded_keys as _embedded_keys
 from .lock_manager import LockManager
 from .logging_setup import get_logger, setup_logging
 from .protocol import ApiError
+from .screamer import ScreamerManager, screamer_by_id, screamer_list
 from .screentime import build_report
 from .security import (
     DeviceStore,
@@ -82,7 +83,12 @@ class Application:
         self.devices = DeviceStore(config.devices_path)
         self.freezer = FreezeManager()
         self.lock_manager = LockManager(config, self.db, test_mode=self.test_mode)
-        self.play_manager = PlayManager(test_mode=self.test_mode)
+        self.play_manager = PlayManager(test_mode=self.test_mode, db=self.db)
+        self.screamer_manager = ScreamerManager(
+            exe_resolver=self.lock_manager._lock_exe,
+            data_dir=self.data_dir,
+            test_mode=self.test_mode,
+        )
         self.tracker = None  # ScreenTimeTracker, created in start() after logging is ready
         self.cert_der, self.tls_fp = ensure_server_cert(config.cert_path, config.key_path)
         self.pc_name = socket.gethostname() or "Windows PC"
@@ -203,6 +209,7 @@ class Application:
             self.freezer.stop()
             self.freezer.unfreeze_all()
             self.play_manager.restore()
+            self.screamer_manager.stop()
         except Exception:
             self.log.exception("Error while releasing restrictions")
         try:
@@ -230,6 +237,7 @@ class Application:
             "workstation_locked": native.is_workstation_locked(),
             "frozen_count": self.freezer.frozen_count(),
             "play_active": self.play_manager.active,
+            "screamer_active": self.screamer_manager.status()["active"],
             "lock_state": lock_state.get("state"),
             "tls_fp": self.tls_fp,
             "tls_fp_short": short_fingerprint(self.tls_fp),
@@ -246,6 +254,7 @@ class Application:
             "frozen": sorted(self.freezer.frozen_ids()),
             "play_active": self.play_manager.active,
             "play": self.play_manager.status(),
+            "screamer_active": self.screamer_manager.status()["active"],
             "lock": self.lock_manager.get_state(),
             "server_time": time.time(),
         }
@@ -401,11 +410,38 @@ class Application:
     # ------------------------------------------------------------------
     # play (Roblox client)
     # ------------------------------------------------------------------
-    def play(self) -> dict[str, Any]:
-        return self.play_manager.play()
+    def play(self, body: Any = None) -> dict[str, Any]:
+        if body is None:
+            body = {}
+        if not isinstance(body, dict):
+            raise ApiError("invalid_request", "Ожидался JSON-объект", 400)
+        return self.play_manager.play(
+            mode=body.get("mode") or "launch",
+            username=body.get("username"),
+            place=body.get("place"),
+        )
+
+    def play_profile(self) -> dict[str, Any]:
+        return self.play_manager.profile()
 
     def play_restore(self) -> dict[str, Any]:
         return self.play_manager.restore()
+
+    # ------------------------------------------------------------------
+    # Screamers (fullscreen scare + max volume)
+    # ------------------------------------------------------------------
+    def screamers(self) -> dict[str, Any]:
+        status = self.screamer_manager.status()
+        return {"items": screamer_list(), "active": status["active"], "last": status["last"]}
+
+    def trigger_screamer(self, body: Any) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise ApiError("invalid_request", "Ожидался JSON-объект", 400)
+        sid = body.get("id")
+        item = screamer_by_id(sid)
+        if item is None:
+            raise ApiError("screamer_not_found", "Неизвестный скример", 404)
+        return self.screamer_manager.trigger(item["id"])
 
     # ------------------------------------------------------------------
     # ByeByeDima Lock (parental-control sleep mode)

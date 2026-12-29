@@ -1,4 +1,4 @@
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 APP_NAME = "System32_cmd"
 PRODUCT_NAME = "ByeByeDima"
 API_VERSION = 2

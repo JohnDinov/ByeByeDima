@@ -17,12 +17,17 @@ windows back.
 from __future__ import annotations
 
 import glob
+import json
 import os
+import re
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from ..logging_setup import get_logger
 from ..protocol import ApiError
@@ -180,8 +185,144 @@ def _is_roblox_process(exe_path: str, exe_name: str, roblox_exe: Optional[str]) 
     return ("roblox" in low_name or "roblox" in os.path.basename(low_path)) and low_name not in BROWSER_EXE_NAMES
 
 
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
+PLACE_ID_RE = re.compile(r"^\d{4,20}$")
+
+
+def normalize_username(raw: Any) -> Optional[str]:
+    """Roblox username: 3-20 Latin letters, digits or underscore (leading @ ignored)."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.startswith("@"):
+        text = text[1:].strip()
+    return text
+
+
+def validate_username(username: str) -> str:
+    if not USERNAME_RE.match(username):
+        raise ApiError("invalid_username", "Ник Roblox: 3–20 латинских букв, цифр или _", 400)
+    return username
+
+
+def parse_place_id(raw: Any) -> Optional[int]:
+    """Extract a Roblox place id from a plain number, a game URL or a deep link.
+
+    Supported examples:
+      4483381587
+      https://www.roblox.com/games/4483381587/Game-Name
+      https://www.roblox.com/games/start?placeId=4483381587
+      roblox://experiences/start?placeId=4483381587
+      roblox://placeId=4483381587
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 1000 else None
+    text = str(raw).strip().strip('"').strip("'")
+    if not text:
+        return None
+    if PLACE_ID_RE.match(text):
+        return int(text)
+    try:
+        decoded = urllib.parse.unquote(text)
+    except Exception:
+        decoded = text
+    # Query parameter placeId=... (URLs, roblox:// deep links, roblox-player strings)
+    m = re.search(r"[?&+]placeId[=:]([0-9]{4,20})", decoded, re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    # /games/<id>/..., /places/<id>, /place/<id>
+    m = re.search(r"/(?:games|places|place)/([0-9]{4,20})(?:[/?#&]|$)", decoded, re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    # Any leftover 4-20 digit token in a roblox URL
+    if "roblox" in decoded.lower():
+        m = re.search(r"(?<![0-9])([0-9]{4,20})(?![0-9])", decoded)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def place_deeplink(place_id: int) -> str:
+    return f"roblox://experiences/start?placeId={int(place_id)}"
+
+
+def _http_json(url: str, payload: Optional[dict] = None, timeout: float = 12.0) -> Any:
+    data = None
+    headers = {"Accept": "application/json", "User-Agent": "ByeByeDima/2.2 (parental-control)"}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+    return json.loads(raw.decode("utf-8"))
+
+
+def resolve_roblox_account(username: str) -> dict:
+    """Resolve a Roblox nickname via the public username API."""
+    users_base = os.environ.get("BYEBYEDIMA_ROBLOX_USERS_API", "https://users.roblox.com").rstrip("/")
+    try:
+        data = _http_json(f"{users_base}/v1/usernames/users", {"usernames": [username], "excludeBannedUsers": False})
+    except Exception as exc:
+        log.warning("Roblox username lookup failed for %s: %s", username, exc)
+        raise ApiError("roblox_lookup_failed", "Не удалось проверить ник в Roblox", 502)
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise ApiError("roblox_user_not_found", f"Аккаунт Roblox «{username}» не найден", 404)
+    row = rows[0] if isinstance(rows[0], dict) else {}
+    try:
+        uid = int(row.get("id"))
+    except Exception:
+        raise ApiError("roblox_user_not_found", f"Аккаунт Roblox «{username}» не найден", 404)
+    return {
+        "id": uid,
+        "name": str(row.get("name") or username),
+        "display_name": str(row.get("displayName") or row.get("name") or username),
+    }
+
+
+def find_account_place(user_id: int) -> dict:
+    """Pick the account's most recent public experience (start place)."""
+    games_base = os.environ.get("BYEBYEDIMA_ROBLOX_GAMES_API", "https://games.roblox.com").rstrip("/")
+    url = f"{games_base}/v2/users/{int(user_id)}/games?accessFilter=Public&limit=10&sortOrder=Desc"
+    try:
+        data = _http_json(url)
+    except Exception as exc:
+        log.warning("Roblox games lookup failed for user %s: %s", user_id, exc)
+        raise ApiError("roblox_lookup_failed", "Не удалось получить плейсы аккаунта Roblox", 502)
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        rows = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        root = row.get("rootPlace") if isinstance(row.get("rootPlace"), dict) else {}
+        try:
+            # Only rootPlace.id is a playable start place; the universe/experience id is not.
+            place_id = int(root.get("id"))
+        except Exception:
+            continue
+        if place_id >= 1000:
+            return {
+                "place_id": place_id,
+                "place_name": str(row.get("name") or f"Place {place_id}"),
+                "universe_id": row.get("id"),
+            }
+    raise ApiError(
+        "roblox_no_places",
+        "У этого аккаунта нет публичных плейсов — укажите ссылку или ID плейса вручную",
+        404,
+    )
+
+
 class PlayManager:
-    def __init__(self, test_mode: bool = False):
+    def __init__(self, test_mode: bool = False, db: Any = None):
         self._lock = threading.RLock()
         self._play_lock = threading.Lock()
         self._minimized: dict[int, int] = {}  # hwnd -> pid
@@ -191,11 +332,32 @@ class PlayManager:
         self._app_hwnd: int = 0
         self._previous_foreground: int = 0
         self._test_mode = test_mode
+        self._db = db
+        self._last_request: dict[str, Any] = {"mode": "launch", "username": None, "place_id": None, "place_name": None}
 
     @property
     def active(self) -> bool:
         with self._lock:
             return self._play_active
+
+    def profile(self) -> dict:
+        data = self._db.kv_get("roblox_profile") if self._db is not None else None
+        if not isinstance(data, dict):
+            data = {}
+        return {
+            "username": str(data.get("username") or ""),
+            "place": str(data.get("place") or ""),
+        }
+
+    def _save_profile(self, username: Optional[str] = None, place: Optional[str] = None) -> dict:
+        current = self.profile()
+        if username is not None:
+            current["username"] = str(username).strip()
+        if place is not None:
+            current["place"] = str(place).strip()[:200]
+        if self._db is not None:
+            self._db.kv_set("roblox_profile", current)
+        return current
 
     def status(self) -> dict:
         with self._lock:
@@ -204,26 +366,85 @@ class PlayManager:
                 "app": "Roblox" if self._play_active else None,
                 "exe": self._app_exe,
                 "minimized": len(self._minimized),
+                "mode": self._last_request.get("mode"),
+                "username": self._last_request.get("username"),
+                "place_id": self._last_request.get("place_id"),
+                "place_name": self._last_request.get("place_name"),
             }
 
     # ------------------------------------------------------------------
-    def play(self) -> dict:
-        """Start Roblox once; repeated/concurrent taps while it is active are idempotent."""
-        with self._play_lock:
-            with self._lock:
-                if self._play_active and self._app_hwnd and self._app_exe and native.is_window(self._app_hwnd):
-                    return {
-                        "playing": True,
-                        "app": "Roblox",
-                        "exe": self._app_exe,
-                        "method": self._app_method,
-                        "foreground": native.foreground_window() == self._app_hwnd,
-                        "minimized": 0,
-                        "total_minimized": len(self._minimized),
-                    }
-            return self._play_impl()
+    def play(self, mode: str = "launch", username: Optional[str] = None, place: Optional[str] = None) -> dict:
+        """Launch Roblox.
 
-    def _play_impl(self) -> dict:
+        mode:
+          * launch        — open Roblox Player normally (saved login on the PC);
+          * place         — join a place from a link / numeric id (or the saved one);
+          * account_place — resolve the Roblox nickname via public API, take the
+                            account's most recent public place and join it directly.
+
+        Repeated launch taps while Roblox is already active stay idempotent; joining
+        a place always sends a fresh deep link.
+        """
+        mode = str(mode or "launch").strip().lower()
+        if mode not in ("launch", "place", "account_place"):
+            raise ApiError("invalid_request", "Неизвестный режим запуска Roblox", 400)
+        with self._play_lock:
+            if mode == "launch":
+                with self._lock:
+                    if self._play_active and self._app_hwnd and self._app_exe and native.is_window(self._app_hwnd):
+                        return {
+                            "playing": True,
+                            "app": "Roblox",
+                            "exe": self._app_exe,
+                            "method": self._app_method,
+                            "foreground": native.foreground_window() == self._app_hwnd,
+                            "minimized": 0,
+                            "total_minimized": len(self._minimized),
+                            "mode": "launch",
+                            "username": self.profile().get("username") or None,
+                            "place_id": None,
+                            "place_name": None,
+                        }
+            return self._play_impl(mode=mode, username=username, place=place)
+
+    def _play_impl(self, mode: str = "launch", username: Optional[str] = None, place: Optional[str] = None) -> dict:
+        # ---- profile + target place (network lookup happens before launch) ----
+        clean_username = normalize_username(username)
+        if clean_username is not None:
+            validate_username(clean_username)
+        current_profile = self.profile()
+        place_id: Optional[int] = None
+        place_name: Optional[str] = None
+        deep_link: Optional[str] = None
+        resolved_username: Optional[str] = clean_username or current_profile.get("username") or None
+
+        if mode == "place":
+            raw_place = (str(place).strip() if place is not None else "") or current_profile.get("place") or ""
+            place_id = parse_place_id(raw_place)
+            if place_id is None:
+                raise ApiError(
+                    "place_required",
+                    "Укажите ссылку или ID плейса (например https://www.roblox.com/games/4483381587)",
+                    400,
+                )
+            deep_link = place_deeplink(place_id)
+            self._save_profile(username=clean_username, place=str(place).strip() if place and str(place).strip() else str(place_id))
+        elif mode == "account_place":
+            if not resolved_username:
+                raise ApiError("username_required", "Введите ник Roblox", 400)
+            validate_username(resolved_username)
+            account = resolve_roblox_account(resolved_username)
+            found = find_account_place(account["id"])
+            place_id = int(found["place_id"])
+            place_name = str(found["place_name"])
+            resolved_username = account["name"]
+            deep_link = place_deeplink(place_id)
+            # Remember the nickname; the place is resolved fresh each time from the account,
+            # so it stays empty in the profile (the direct "place" field remains optional/explicit).
+            self._save_profile(username=resolved_username)
+        else:
+            self._save_profile(username=clean_username)
+
         detection = detect_roblox(test_mode=self._test_mode)
         if not detection.get("installed"):
             raise ApiError(
@@ -241,7 +462,17 @@ class PlayManager:
 
         # ---- Launch the installed client (never a URL / browser) -----------
         try:
-            if method == "protocol" and not roblox_exe:
+            if deep_link:
+                if method == "protocol" and not roblox_exe:
+                    os.startfile(deep_link)  # type: ignore[attr-defined]
+                else:
+                    assert roblox_exe
+                    subprocess.Popen(
+                        [roblox_exe, deep_link],
+                        cwd=os.path.dirname(roblox_exe) or None,
+                        close_fds=True,
+                    )
+            elif method == "protocol" and not roblox_exe:
                 proto = detection.get("protocol") or "roblox"
                 os.startfile(f"{proto}://")  # type: ignore[attr-defined]
             else:
@@ -359,6 +590,12 @@ class PlayManager:
                     newly_minimized += 1
             self._play_active = True
             self._app_method = method
+            self._last_request = {
+                "mode": mode,
+                "username": resolved_username,
+                "place_id": place_id,
+                "place_name": place_name,
+            }
             total_minimized = len(self._minimized)
 
         foreground = False
@@ -369,15 +606,17 @@ class PlayManager:
             time.sleep(0.15)
 
         log.info(
-            "Play mode: Roblox client %s (hwnd=%s, method=%s) foreground=%s minimized=%d total=%d",
+            "Play mode: Roblox client %s (hwnd=%s, method=%s, mode=%s, place=%s) foreground=%s minimized=%d total=%d",
             app_exe,
             roblox_hwnd,
             method,
+            mode,
+            place_id,
             foreground,
             newly_minimized,
             total_minimized,
         )
-        return {
+        result: dict[str, Any] = {
             "playing": True,
             "app": "Roblox",
             "exe": app_exe,
@@ -385,7 +624,14 @@ class PlayManager:
             "foreground": foreground,
             "minimized": newly_minimized,
             "total_minimized": total_minimized,
+            "mode": mode,
+            "username": resolved_username,
+            "place_id": place_id,
+            "place_name": place_name,
         }
+        if deep_link:
+            result["launch_url"] = deep_link
+        return result
 
     def restore(self) -> dict:
         with self._lock:

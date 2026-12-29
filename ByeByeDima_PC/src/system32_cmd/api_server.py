@@ -233,11 +233,19 @@ class ApiHandler(BaseHTTPRequestHandler):
             include_icons = query.get("include_icons", ["1"])[0] not in {"0", "false", "no"}
             return 200, {"ok": True, "result": app.list_apps(include_icons=include_icons)}
         if path == "/api/v1/play" and method == "POST":
-            self._read_json()
-            return 200, {"ok": True, "result": app.play()}
+            body = self._read_json()
+            return 200, {"ok": True, "result": app.play(body)}
+        if path == "/api/v1/play/profile" and method == "GET":
+            return 200, {"ok": True, "result": app.play_profile()}
         if path == "/api/v1/play/restore" and method == "POST":
             self._read_json()
             return 200, {"ok": True, "result": app.play_restore()}
+        # ---- Screamers ---------------------------------------------------------
+        if path == "/api/v1/screamers" and method == "GET":
+            return 200, {"ok": True, "result": app.screamers()}
+        if path == "/api/v1/screamers/trigger" and method == "POST":
+            body = self._read_json()
+            return 200, {"ok": True, "result": app.trigger_screamer(body)}
         if path == "/api/v1/sleep" and method == "POST":
             raise ApiError("gone", "Команда /sleep версии 1.0 удалена. Используйте /api/v1/lock/schedule (ByeByeDima Lock).", 410)
         # ---- ByeByeDima Lock (parental control) -----------------------------

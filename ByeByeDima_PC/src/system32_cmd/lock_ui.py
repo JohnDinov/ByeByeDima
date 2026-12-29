@@ -1721,17 +1721,20 @@ class LockApp:
             self._last_taskbar_check = now
             try:
                 native.set_taskbar_visible(False)
-                fg = native.foreground_window()
-                fg_pid = native.window_pid(fg) if fg else 0
-                if fg_pid != os.getpid() and self._frame_hwnd:
-                    native.force_foreground(self._frame_hwnd)
-                    self.root.attributes("-topmost", True)
-                    self.root.lift()
-                if self.root.focus_get() is None:
-                    self.root.focus_force()
-                # Message cards are separate topmost windows; keep them above the lock canvas.
-                if self.messages is not None:
-                    self.messages.raise_all()
+                # A screamer runs as its own topmost fullscreen window; do not fight it
+                # for foreground while it is active. It disappears by itself in a few seconds.
+                if not self._screamer_active(now):
+                    fg = native.foreground_window()
+                    fg_pid = native.window_pid(fg) if fg else 0
+                    if fg_pid != os.getpid() and self._frame_hwnd:
+                        native.force_foreground(self._frame_hwnd)
+                        self.root.attributes("-topmost", True)
+                        self.root.lift()
+                    if self.root.focus_get() is None:
+                        self.root.focus_force()
+                    # Message cards are separate topmost windows; keep them above the lock canvas.
+                    if self.messages is not None:
+                        self.messages.raise_all()
             except Exception:
                 pass
 
@@ -1768,6 +1771,13 @@ class LockApp:
                     self._begin_close()
                     return
         self._write_runtime(force=False)
+
+    def _screamer_active(self, now: float) -> bool:
+        try:
+            data = json.loads((self.data_dir / "screamer_active.json").read_text(encoding="utf-8"))
+            return now < float(data.get("expires_at", 0))
+        except Exception:
+            return False
 
     def _try_restart_service(self) -> None:
         try:

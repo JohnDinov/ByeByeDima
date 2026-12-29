@@ -14,6 +14,9 @@ import com.byebyedima.mobile.core.PcUpdateCheck
 import com.byebyedima.mobile.core.PcUpdateJob
 import com.byebyedima.mobile.core.PlayResult
 import com.byebyedima.mobile.core.RestoreResult
+import com.byebyedima.mobile.core.RobloxProfile
+import com.byebyedima.mobile.core.ScreamerInfo
+import com.byebyedima.mobile.core.ScreamerTriggerResult
 import com.byebyedima.mobile.core.ScreenTimeCharts
 import com.byebyedima.mobile.core.ScreenTimeReport
 import com.byebyedima.mobile.core.ScreenTimeSummary
@@ -262,6 +265,10 @@ class PcApiClient(
             serverTime = r.optDouble("server_time", 0.0),
             playExe = playObj?.strOrNull("exe"),
             playMinimized = playObj?.optInt("minimized", 0) ?: 0,
+            playMode = playObj?.str("mode").orEmpty().ifEmpty { "launch" },
+            playUsername = playObj?.strOrNull("username"),
+            playPlaceId = if (playObj != null && playObj.has("place_id") && !playObj.isNull("place_id")) playObj.optLong("place_id") else null,
+            playPlaceName = playObj?.strOrNull("place_name"),
         )
     }
 
@@ -298,22 +305,60 @@ class PcApiClient(
     }
 
     // -- Play (Roblox client) -----------------------------------------------------
-    suspend fun play(): PlayResult {
-        val r = executeRaw("POST", "/api/v1/play", JSONObject(), clientOverride = longClient)
-        return PlayResult(
-            playing = r.optBoolean("playing", false),
-            app = r.str("app").ifEmpty { "Roblox" },
-            exe = r.str("exe"),
-            method = r.str("method"),
-            foreground = r.optBoolean("foreground", false),
-            minimized = r.optInt("minimized", 0),
-            totalMinimized = r.optInt("total_minimized", r.optInt("minimized", 0)),
-        )
+    private fun parsePlayResult(r: JSONObject): PlayResult = PlayResult(
+        playing = r.optBoolean("playing", false),
+        app = r.str("app").ifEmpty { "Roblox" },
+        exe = r.str("exe"),
+        method = r.str("method"),
+        foreground = r.optBoolean("foreground", false),
+        minimized = r.optInt("minimized", 0),
+        totalMinimized = r.optInt("total_minimized", r.optInt("minimized", 0)),
+        mode = r.str("mode").ifEmpty { "launch" },
+        username = r.strOrNull("username"),
+        placeId = if (r.has("place_id") && !r.isNull("place_id")) r.optLong("place_id") else null,
+        placeName = r.strOrNull("place_name"),
+    )
+
+    suspend fun play(mode: String = "launch", username: String? = null, place: String? = null): PlayResult {
+        val body = JSONObject().put("mode", mode)
+        if (!username.isNullOrBlank()) body.put("username", username.trim())
+        if (!place.isNullOrBlank()) body.put("place", place.trim())
+        val r = executeRaw("POST", "/api/v1/play", body, clientOverride = longClient)
+        return parsePlayResult(r)
+    }
+
+    suspend fun getPlayProfile(): RobloxProfile {
+        val r = execute("GET", "/api/v1/play/profile")
+        return RobloxProfile(username = r.str("username"), place = r.str("place"))
     }
 
     suspend fun playRestore(): RestoreResult {
         val r = execute("POST", "/api/v1/play/restore", JSONObject())
         return RestoreResult(restored = r.optInt("restored", 0), playing = r.optBoolean("playing", false))
+    }
+
+    // -- Screamers ---------------------------------------------------------------
+    suspend fun getScreamers(): List<ScreamerInfo> {
+        val r = execute("GET", "/api/v1/screamers")
+        val arr = r.optJSONArray("items") ?: JSONArray()
+        val out = ArrayList<ScreamerInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.str("id")
+            if (id.isBlank()) continue
+            out.add(ScreamerInfo(id = id, name = o.str("name").ifEmpty { id }, durationSec = o.optDouble("duration_sec", 3.5)))
+        }
+        return out
+    }
+
+    suspend fun triggerScreamer(id: String): ScreamerTriggerResult {
+        val r = execute("POST", "/api/v1/screamers/trigger", JSONObject().put("id", id))
+        return ScreamerTriggerResult(
+            id = r.str("id").ifEmpty { id },
+            name = r.str("name"),
+            durationSec = r.optDouble("duration_sec", 3.5),
+            startedAt = r.optDouble("started_at", 0.0),
+        )
     }
 
     // -- ByeByeDima Lock ----------------------------------------------------------

@@ -55,6 +55,7 @@ import com.byebyedima.mobile.ui.screens.ConnectSheetContent
 import com.byebyedima.mobile.ui.screens.FreezeScreen
 import com.byebyedima.mobile.ui.screens.HomeScreen
 import com.byebyedima.mobile.ui.screens.PlayScreen
+import com.byebyedima.mobile.ui.screens.ScreamerScreen
 import com.byebyedima.mobile.ui.screens.ScreenTimeScreen
 import com.byebyedima.mobile.ui.screens.SleepScreen
 import com.byebyedima.mobile.ui.screens.UpdateScreen
@@ -67,6 +68,7 @@ private enum class Screen(val depth: Int) {
     Sleep(1),
     Freeze(1),
     Play(1),
+    Screamer(1),
     ScreenTime(1),
     Chat(1),
     Update(1),
@@ -81,6 +83,7 @@ fun ByeByeDimaRoot(graph: AppGraph, vm: AppViewModel = viewModel()) {
     val pairing by vm.pairing.collectAsStateWithLifecycle()
     val discovery by vm.discovery.collectAsStateWithLifecycle()
     val playState by vm.playState.collectAsStateWithLifecycle()
+    val playProfile by vm.playProfile.collectAsStateWithLifecycle()
     val todayScreenTime by vm.todayScreenTime.collectAsStateWithLifecycle()
     val lastChatPreview by vm.lastChatText.collectAsStateWithLifecycle()
 
@@ -158,14 +161,8 @@ fun ByeByeDimaRoot(graph: AppGraph, vm: AppViewModel = viewModel()) {
                         screen = Screen.Sleep
                     },
                     onOpenFreeze = { screen = Screen.Freeze },
-                    onPlay = {
-                        if (connState.status == ConnectionStatus.NOT_CONFIGURED) {
-                            vm.openConnectSheet()
-                        } else {
-                            vm.requestPlay()
-                            screen = Screen.Play
-                        }
-                    },
+                    onPlay = { screen = Screen.Play },
+                    onOpenScreamer = { screen = Screen.Screamer },
                     onOpenScreenTime = { screen = Screen.ScreenTime },
                     onOpenChat = { screen = Screen.Chat },
                     onOpenUpdate = { screen = Screen.Update },
@@ -189,11 +186,18 @@ fun ByeByeDimaRoot(graph: AppGraph, vm: AppViewModel = viewModel()) {
                 Screen.Play -> PlayScreen(
                     state = playState,
                     connState = connState,
+                    profile = playProfile,
                     onBack = { screen = Screen.Home },
-                    onPlayAgain = vm::requestPlay,
+                    onPlay = { mode, username, place -> vm.play(mode, username, place) },
                     onRestore = vm::restorePlay,
                     onSyncState = vm::syncPlayStateOnOpen,
                     onOpenConnect = vm::openConnectSheet,
+                )
+                Screen.Screamer -> ScreamerScreen(
+                    connState = connState,
+                    onBack = { screen = Screen.Home },
+                    onOpenConnect = vm::openConnectSheet,
+                    onMessage = { vm.emitMessage(it) },
                 )
                 Screen.ScreenTime -> ScreenTimeScreen(
                     connState = connState,

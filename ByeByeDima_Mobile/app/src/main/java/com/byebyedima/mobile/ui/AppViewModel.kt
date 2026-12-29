@@ -9,6 +9,7 @@ import com.byebyedima.mobile.core.DiscoveredPc
 import com.byebyedima.mobile.core.MobileUpdateInfo
 import com.byebyedima.mobile.core.PcUpdateCheck
 import com.byebyedima.mobile.core.PlayResult
+import com.byebyedima.mobile.core.RobloxProfile
 import com.byebyedima.mobile.core.UpdateException
 import com.byebyedima.mobile.data.MobileUpdateResult
 import com.byebyedima.mobile.domain.ConnectionStatus
@@ -40,7 +41,7 @@ data class DiscoveryUiState(
 
 sealed interface PlayUiState {
     data object Idle : PlayUiState
-    data object Sending : PlayUiState
+    data class Sending(val mode: String = "launch") : PlayUiState
     data class Active(val result: PlayResult) : PlayUiState
     data class Restoring(val result: PlayResult) : PlayUiState
     data class Restored(val restored: Int) : PlayUiState
@@ -98,6 +99,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _playState = MutableStateFlow<PlayUiState>(PlayUiState.Idle)
     val playState: StateFlow<PlayUiState> = _playState.asStateFlow()
+
+    private val _playProfile = MutableStateFlow(RobloxProfile())
+    val playProfile: StateFlow<RobloxProfile> = _playProfile.asStateFlow()
 
     private val _mobileUpdate = MutableStateFlow<MobileUpdateUiState>(MobileUpdateUiState.Idle)
     val mobileUpdate: StateFlow<MobileUpdateUiState> = _mobileUpdate.asStateFlow()
@@ -287,17 +291,40 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --------------------------------------------------------------------- Play
-    fun requestPlay() {
+    fun loadPlayProfile() {
+        val api = graph.connection.currentApiOrNull() ?: return
+        viewModelScope.launch {
+            runCatching { api.getPlayProfile() }.onSuccess { p -> _playProfile.value = p }
+        }
+    }
+
+    /**
+     * Launch Roblox on the PC:
+     *  * mode="launch"        — open Roblox Player (Roblox uses its saved PC session);
+     *  * mode="place"         — join the place from `place` (link / id);
+     *  * mode="account_place" — resolve `username` on Roblox, pick the account's
+     *                           public place and join it directly.
+     */
+    fun play(mode: String, username: String = "", place: String = "") {
         if (!ensureConnectedOrPrompt()) return
         val api = graph.connection.currentApiOrNull() ?: return
         if (_playState.value is PlayUiState.Sending || _playState.value is PlayUiState.Restoring) return
         viewModelScope.launch {
-            _playState.value = PlayUiState.Sending
+            _playState.value = PlayUiState.Sending(mode)
             try {
-                val res = api.play()
+                val res = api.play(mode = mode, username = username, place = place)
                 _playState.value = PlayUiState.Active(res)
                 graph.connection.kick()
-                if (!res.foreground) emitMessage("Окно Roblox не вышло вперёд")
+                runCatching { api.getPlayProfile() }.onSuccess { p -> _playProfile.value = p }
+                val msg = when {
+                    res.mode == "place" || res.mode == "account_place" -> {
+                        val target = res.placeName?.takeIf { it.isNotBlank() } ?: res.placeId?.let { "#$it" }
+                        if (res.placeName.isNullOrBlank() && res.placeId != null) "Заходим на плейс ${res.placeId}" else if (target != null) "Заходим на плейс «$target»" else "Заходим на плейс"
+                    }
+                    !res.foreground -> "Окно Roblox не вышло вперёд"
+                    else -> "Roblox запущен"
+                }
+                emitMessage(msg)
             } catch (e: ApiException) {
                 _playState.value = PlayUiState.Error(e.message, e.code)
                 if (e.code == "roblox_not_installed") emitMessage("Roblox не установлен")
@@ -317,7 +344,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (current is PlayUiState.Sending || current is PlayUiState.Restoring) return
         val previous: PlayResult? = (current as? PlayUiState.Active)?.result
         viewModelScope.launch {
-            if (previous != null) _playState.value = PlayUiState.Restoring(previous) else _playState.value = PlayUiState.Sending
+            if (previous != null) _playState.value = PlayUiState.Restoring(previous) else _playState.value = PlayUiState.Sending("restore")
             try {
                 val res = api.playRestore()
                 _playState.value = PlayUiState.Restored(res.restored)
@@ -331,6 +358,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncPlayStateOnOpen() {
+        loadPlayProfile()
         if (_playState.value !is PlayUiState.Idle) return
         val api = graph.connection.currentApiOrNull() ?: return
         viewModelScope.launch {
@@ -345,6 +373,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             foreground = true,
                             minimized = state.playMinimized,
                             totalMinimized = state.playMinimized,
+                            mode = state.playMode,
+                            username = state.playUsername,
+                            placeId = state.playPlaceId,
+                            placeName = state.playPlaceName,
                         )
                     )
                 }

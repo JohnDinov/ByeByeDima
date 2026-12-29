@@ -38,6 +38,8 @@ object BbdColors {
     val Mint = Color(0xFF7CD8B2)
     val Coral = Color(0xFFF07F74)
     val Sky = Color(0xFF7DB8D9)
+    val Blood = Color(0xFFD94848)
+    val BloodDeep = Color(0xFF8E1F22)
 
     // Compatibility aliases used across screens.
     val Bg = Ink0
@@ -62,6 +64,7 @@ object BbdColors {
     val GradScreenTime = listOf(Gold, Amber)
     val GradChat = listOf(AmberHi, Amber)
     val GradDanger = listOf(Coral, Color(0xFFD25F55))
+    val GradScreamer = listOf(Color(0xFFE4645C), Blood)
     val GradTitle = listOf(Ivory, Ivory)
 }
 

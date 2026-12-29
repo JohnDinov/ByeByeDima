@@ -484,6 +484,135 @@ def test_chat_message_placement_is_non_overlapping_and_avoids_keypad():
     assert all(y >= 30 for _, y, _, _ in placed)
 
 
+def test_roblox_place_parsing_profile_and_api_helpers_unit(tmp_path, monkeypatch):
+    from system32_cmd.win32 import play as play_mod
+    from system32_cmd.win32.play import (
+        PlayManager,
+        normalize_username,
+        parse_place_id,
+        place_deeplink,
+        validate_username,
+    )
+
+    assert parse_place_id(4483381587) == 4483381587
+    assert parse_place_id("920587237") == 920587237
+    assert parse_place_id("https://www.roblox.com/games/920587237/Adopt-Me") == 920587237
+    assert parse_place_id("https://www.roblox.com/games/start?placeId=4483381587") == 4483381587
+    assert parse_place_id("roblox://experiences/start?placeId=4483381587") == 4483381587
+    assert parse_place_id("roblox://placeId=1818") == 1818
+    assert parse_place_id(
+        "roblox-player:1+launchmode:play+placelauncherurl:https%3A%2F%2Fassetgame.roblox.com%2Fgame%2FPlaceLauncher.ashx%3Frequest%3DRequestGame%26placeId%3D4483381587%26x%3D1"
+    ) == 4483381587
+    for bad in (None, "", "nonsense", True, 12, "https://example.com/games/abc"):
+        assert parse_place_id(bad) is None, bad
+    assert place_deeplink(4483381587) == "roblox://experiences/start?placeId=4483381587"
+    assert normalize_username("  @Tester_777 ") == "Tester_777"
+    assert validate_username("Tester_777") == "Tester_777"
+    for bad_name in ("ab", "x" * 21, "bad-name", "имя"):
+        with pytest.raises(ApiError) as ei:
+            validate_username(bad_name)
+        assert ei.value.code == "invalid_username"
+
+    db = Database(tmp_path / "roblox.db")
+    try:
+        pm = PlayManager(test_mode=True, db=db)
+        assert pm.profile() == {"username": "", "place": ""}
+        pm._save_profile(username="Tester_777")
+        assert pm.profile() == {"username": "Tester_777", "place": ""}
+        pm._save_profile(place="https://www.roblox.com/games/920587237/Adopt-Me")
+        assert pm.profile()["username"] == "Tester_777"
+        assert pm.profile()["place"].endswith("/Adopt-Me")
+    finally:
+        db.close()
+
+    # Roblox public API parsing (HTTP layer mocked).
+    calls = []
+
+    def fake_http(url, payload=None, timeout=12.0):
+        calls.append((url, payload))
+        if "usernames/users" in url:
+            name = payload["usernames"][0]
+            if name == "Tester_777":
+                return {"data": [{"id": 777, "name": "Tester_777", "displayName": "Tester"}]}
+            if name == "NoGames":
+                return {"data": [{"id": 888, "name": "NoGames", "displayName": "NoGames"}]}
+            return {"data": []}
+        if "/v2/users/777/games" in url:
+            assert "accessFilter=Public" in url and "limit=10" in url
+            return {"data": [{"id": 500002, "name": "", "rootPlace": {}}, {"id": 500001, "name": "My Obby", "rootPlace": {"id": 4483381587}}]}
+        if "/v2/users/888/games" in url:
+            return {"data": []}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(play_mod, "_http_json", fake_http)
+    monkeypatch.delenv("BYEBYEDIMA_ROBLOX_USERS_API", raising=False)
+    monkeypatch.delenv("BYEBYEDIMA_ROBLOX_GAMES_API", raising=False)
+    assert play_mod.resolve_roblox_account("Tester_777") == {"id": 777, "name": "Tester_777", "display_name": "Tester"}
+    assert play_mod.find_account_place(777) == {"place_id": 4483381587, "place_name": "My Obby", "universe_id": 500001}
+    with pytest.raises(ApiError) as ei:
+        play_mod.resolve_roblox_account("Unknown")
+    assert ei.value.code == "roblox_user_not_found"
+    with pytest.raises(ApiError) as ei:
+        play_mod.find_account_place(888)
+    assert ei.value.code == "roblox_no_places"
+
+    def failing_http(url, payload=None, timeout=12.0):
+        raise OSError("network down")
+
+    monkeypatch.setattr(play_mod, "_http_json", failing_http)
+    with pytest.raises(ApiError) as ei:
+        play_mod.resolve_roblox_account("Tester_777")
+    assert ei.value.code == "roblox_lookup_failed"
+    with pytest.raises(ApiError) as ei:
+        play_mod.find_account_place(777)
+    assert ei.value.code == "roblox_lookup_failed"
+
+
+def test_screamer_pack_assets_and_audio_volume_unit():
+    import wave
+
+    from PIL import Image
+
+    from system32_cmd.screamer import SCREAMERS, screamer_by_id, screamer_list
+
+    assert len(SCREAMERS) == 12
+    ids = [s["id"] for s in SCREAMERS]
+    assert len(set(ids)) == 12
+    assert screamer_by_id("skull")["name"] == "Череп"
+    assert screamer_by_id("../etc") is None and screamer_by_id(None) is None
+    assert len(screamer_list()) == 12
+    assets = Path(__file__).resolve().parents[1] / "assets" / "screamers"
+    res_dir = Path(__file__).resolve().parents[2] / "ByeByeDima_Mobile" / "app" / "src" / "main" / "res" / "drawable-nodpi"
+    for s in SCREAMERS:
+        img_path = assets / f"{s['id']}.jpg"
+        wav_path = assets / f"{s['id']}.wav"
+        assert img_path.exists() and wav_path.exists(), s["id"]
+        with Image.open(img_path) as im:
+            assert im.size == (1024, 1024) and im.mode == "RGB"
+        assert (res_dir / f"screamer_{s['id']}.jpg").exists(), s["id"]
+        with wave.open(str(wav_path), "rb") as wf:
+            assert wf.getnchannels() == 1 and wf.getframerate() == 44100 and wf.getsampwidth() == 2
+            assert wf.getnframes() >= 2.5 * 44100, s["id"]
+
+    # Real Windows master-volume helper: max -> 1.0 -> restore (no sound is played).
+    from system32_cmd.win32.audio import MasterVolume
+
+    vol = MasterVolume()
+    try:
+        if vol.available:
+            before_scalar, before_mute = vol.read()
+            assert before_scalar is not None
+            assert vol.to_max() is True
+            during_scalar, during_mute = vol.read()
+            assert during_scalar == pytest.approx(1.0, abs=0.02) and during_mute is False
+            assert vol.restore() is True
+            after_scalar, after_mute = vol.read()
+            assert after_scalar == pytest.approx(before_scalar, abs=0.02)
+            assert after_mute == before_mute
+    finally:
+        vol.close()
+
+
 def test_update_repo_embedded_fallback(monkeypatch):
     from types import SimpleNamespace
     from system32_cmd import application as appmod

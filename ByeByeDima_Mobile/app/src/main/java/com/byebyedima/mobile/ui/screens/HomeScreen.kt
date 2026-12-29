@@ -87,6 +87,7 @@ fun HomeScreen(
     onOpenSleep: () -> Unit,
     onOpenFreeze: () -> Unit,
     onPlay: () -> Unit,
+    onOpenScreamer: () -> Unit,
     onOpenScreenTime: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenUpdate: () -> Unit,
@@ -165,25 +166,38 @@ fun HomeScreen(
             Spacer(Modifier.height(10.dp))
 
             Reveal(index = 3) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ControlCard(
                         title = "Заморозить",
-                        caption = if (connState.frozenCount > 0) "Заморожено: ${connState.frozenCount}" else "Приложения ПК",
+                        caption = if (connState.frozenCount > 0) "Заморожено ${connState.frozenCount}" else "Приложения",
                         icon = R.drawable.ic_snowflake,
                         accent = BbdColors.Sky,
                         index = "02",
                         highlighted = connState.frozenCount > 0,
+                        compact = true,
                         onClick = onOpenFreeze,
                         modifier = Modifier.weight(1f),
                     )
                     ControlCard(
                         title = "Играть",
-                        caption = if (connState.playActive) "Roblox запущен" else "Roblox на ПК",
+                        caption = if (connState.playActive) "Запущен" else "Roblox",
                         icon = R.drawable.ic_gamepad,
                         accent = BbdColors.Coral,
                         index = "03",
                         highlighted = connState.playActive,
+                        compact = true,
                         onClick = onPlay,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ControlCard(
+                        title = "Скример",
+                        caption = "12 видов",
+                        icon = R.drawable.ic_screamer,
+                        accent = BbdColors.Blood,
+                        index = "04",
+                        highlighted = false,
+                        compact = true,
+                        onClick = onOpenScreamer,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -197,7 +211,7 @@ fun HomeScreen(
                         caption = todayScreenTime?.let { "Сегодня ${formatCompactDuration(it)}" } ?: "Активность и графики",
                         icon = R.drawable.ic_chart,
                         accent = BbdColors.Gold,
-                        index = "04",
+                        index = "05",
                         highlighted = (todayScreenTime ?: 0L) > 0L,
                         onClick = onOpenScreenTime,
                         modifier = Modifier.weight(1f),
@@ -207,7 +221,7 @@ fun HomeScreen(
                         caption = if (!lastChatText.isNullOrBlank()) "«${lastChatText.take(26)}»" else "Текст · стикеры · фото",
                         icon = R.drawable.ic_chat,
                         accent = BbdColors.AmberHi,
-                        index = "05",
+                        index = "06",
                         highlighted = !lastChatText.isNullOrBlank(),
                         onClick = onOpenChat,
                         modifier = Modifier.weight(1f),
@@ -417,33 +431,48 @@ private fun ControlCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = 134.dp,
+    compact: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     NightPanel(
         modifier = modifier
             .height(height)
             .bounceClick(interaction, onClick = onClick),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(if (compact) 21.dp else 24.dp),
         accent = if (highlighted) accent else null,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 13.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 11.dp else 13.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                AccentIconTile(icon = icon, accent = accent, size = 38.dp, iconSize = 19.dp)
+                AccentIconTile(
+                    icon = icon,
+                    accent = accent,
+                    size = if (compact) 34.dp else 38.dp,
+                    iconSize = if (compact) 17.dp else 19.dp,
+                )
                 Spacer(Modifier.weight(1f))
-                Text(index, style = BbdTypography.labelSmall.copy(fontFamily = BbdMono), color = BbdColors.Dim)
+                Text(
+                    index,
+                    style = BbdTypography.labelSmall.copy(fontFamily = BbdMono, fontSize = if (compact) 9.5.sp else 11.sp),
+                    color = BbdColors.Dim,
+                )
             }
             Column {
                 Text(
                     text = title,
-                    style = BbdTypography.titleMedium.copy(fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+                    style = BbdTypography.titleMedium.copy(
+                        fontSize = if (compact) 13.5.sp else 17.sp,
+                        lineHeight = if (compact) 17.sp else 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.25).sp,
+                    ),
                     color = BbdColors.Ivory,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (highlighted) {
                         StatusDot(color = accent, size = 5.5.dp, pulsing = true)
@@ -451,7 +480,11 @@ private fun ControlCard(
                     }
                     Text(
                         text = caption,
-                        style = BbdTypography.labelSmall.copy(fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
+                        style = BbdTypography.labelSmall.copy(
+                            fontSize = if (compact) 10.5.sp else 11.5.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
                         color = if (highlighted) accent else BbdColors.Muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

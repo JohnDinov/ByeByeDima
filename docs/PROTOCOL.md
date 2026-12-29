@@ -76,8 +76,11 @@
 | GET | `/api/v1/state` | да | `pc_version`, `locked`, `workstation_locked`, `frozen`, `play_active`, `play`, `lock`, `server_time` |
 | GET | `/api/v1/apps?include_icons=1` | да | Пользовательские приложения с иконками и статусами |
 | POST | `/api/v1/apps/{id}/freeze` | да | `{"frozen": true\|false}` — заморозить/разморозить (single-flight) |
-| POST | `/api/v1/play` | да | Запустить установленный **Roblox Player** (не браузер), свернуть остальные окна |
+| POST | `/api/v1/play` | да | Roblox: `{"mode":"launch"}` / `{"mode":"place","place":"..."}` / `{"mode":"account_place","username":"..."}`; свернуть остальные окна |
+| GET | `/api/v1/play/profile` | да | Сохранённый на ПК профиль Roblox: `{username, place}` |
 | POST | `/api/v1/play/restore` | да | Вернуть свёрнутые окна; Roblox остаётся открыт |
+| GET | `/api/v1/screamers` | да | 12 вариантов скримеров (`id`, `name`, `duration_sec`) и `active` |
+| POST | `/api/v1/screamers/trigger` | да | `{"id": "..."}` — скример на весь экран + звук ПК на максимум |
 | GET | `/api/v1/lock/state` | да | Состояние ByeByeDima Lock |
 | POST | `/api/v1/lock/schedule` | да | `{"start_delay_sec", "duration_sec", "pin"}` — создать/заменить расписание |
 | POST | `/api/v1/lock/cancel` | да | Отменить расписание или снять активную блокировку с телефона |
@@ -175,6 +178,36 @@
 * `GET /chat/messages?limit=200&since=<unix>` возвращает сообщения в хронологическом порядке: `{id, kind, text, sticker, text_scale, ttl_sec, has_image, image_url, created_at, delivered_at, shown_at, status, image_url}`; старые текстовые клиенты читают `text`/`status`/`ttl_sec`.
 * Миграция v2.0.0 → v2.1: при открытии SQLite-базы колонки `kind, sticker, media_file, text_scale, ttl_sec` добавляются в существующую `chat_messages` автоматически (старые сообщения получают `kind='text'`, `ttl_sec=120`).
 * Ошибки: `invalid_request` (400), `invalid_ttl` (400), `not_found` (404), `unauthorized` (401).
+
+### Roblox: выбор входа / плейс аккаунта (v2.2)
+
+`GET /play/profile` → `{"username": "Nick", "place": "https://www.roblox.com/games/..."}` (хранится в `kv.roblox_profile`).
+
+`POST /play`:
+
+```json
+{ "mode": "launch", "username": "Nick" }
+{ "mode": "place", "username": "Nick", "place": "https://www.roblox.com/games/920587237/Adopt-Me" }
+{ "mode": "account_place", "username": "Nick" }
+```
+
+* `mode` по умолчанию `launch` (совместимость с 2.0/2.1): обычный запуск Roblox Player; вход в аккаунт выполняет сам Roblox (сохранённая сессия на ПК). `username` сохраняется в профиль.
+* `place`: ID плейса берётся из ссылки `roblox.com/games/<id>/...`, `roblox.com/games/start?placeId=<id>`, `roblox://...placeId=<id>`, `roblox-player:...+placeId=<id>` или простого числа. Если `place` не передан, используется сохранённый в профиле. Плейс должен содержать 4–20 цифр, иначе `400 place_required`. ПК запускает `RobloxPlayerBeta.exe "roblox://experiences/start?placeId=<id>"` (или протокол `roblox://`, если exe не найден) — без браузера.
+* `account_place`: ник 3–20 символов `[A-Za-z0-9_]` (`400 invalid_username`), иначе `400 username_required`. ПК вызывает публичные API Roblox: `POST https://users.roblox.com/v1/usernames/users` (`{"usernames":[nick],"excludeBannedUsers":false}`), затем `GET https://games.roblox.com/v2/users/{userId}/games?accessFilter=Public&limit=10&sortOrder=Desc`, берёт первый публичный плейс (`rootPlace.id`). Ошибки: `404 roblox_user_not_found`, `404 roblox_no_places`, `502 roblox_lookup_failed`. Найденные `username` (канонический) и `place_id` сохраняются в профиль; ПК сразу подключается к плейсу.
+* Ответ: прежние поля (`playing, app, exe, method, foreground, minimized, total_minimized`) + `mode, username, place_id, place_name`; для `place`/`account_place` также `launch_url`.
+* Базовые URL API можно подменить для тестов: `BYEBYEDIMA_ROBLOX_USERS_API`, `BYEBYEDIMA_ROBLOX_GAMES_API`.
+
+### Скримеры (v2.2)
+
+`GET /screamers` → `{"items": [{"id":"red_eyes","name":"Красные глаза","duration_sec":3.4}, ...], "active": false, "last": null}`. Всего 12 вариантов: `red_eyes, grin, skull, ghost, doll, clown, static, maw, shadow, glitch, banshee, abyss`.
+
+`POST /screamers/trigger` → `{"id": "skull"}`:
+
+* Неизвестный id → `404 screamer_not_found`; отсутствие `System32_cmd_lock.exe` → `503 screamer_unavailable`.
+* Служба запускает отдельный процесс `System32_cmd_lock.exe --mode screamer --id <id> --data-dir ...` (предыдущий скример останавливается, два одновременно не работают). Ответ: `{id, name, duration_sec, started_at, volume_max: true, fullscreen: true, pid}`; `screamer_active` есть в `/info` и `/state`.
+* Процесс скримера: сохраняет текущую громкость, переводит основной аудиовыход Windows в 100 % и снимает mute (Win32 Core Audio, `IAudioEndpointVolume`), проигрывает синтезированный WAV (44.1 кГц, моно) и показывает topmost-окно на весь виртуальный экран: кадры `assets/screamers/<id>.jpg` с зумом, инверсией, красной вспышкой, дрожанием и стробом; через `duration_sec` (2.8–4.1 с) звук останавливается, громкость и mute восстанавливаются, окно закрывается. `Esc` или клик закрывают досрочно. Файл-маркер `<data_dir>/screamer_active.json` (`expires_at`) не даёт экрану блокировки перехватывать фокус у скримера.
+* В тестовом режиме (`BYEBYEDIMA_TEST_MODE=1` сервиса) дочернему процессу передаётся `BYEBYEDIMA_SCREAMER_TEST=1`: длительность укорачивается до 1,5 с, звук и изменение громкости пропускаются (окно и маркер реальные).
+* Ассеты генерируются `tools/make_screamers.py` (PIL + stdlib `wave`), без внешних файлов; мобильные превью — `res/drawable-nodpi/screamer_<id>.jpg`.
 
 ### Экранное время
 

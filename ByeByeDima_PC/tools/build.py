@@ -234,6 +234,7 @@ def main() -> int:
         "--add-data", f"{ASSETS / 'manrope_variable.ttf'};assets",
         "--add-data", f"{ASSETS / 'playfair_display.ttf'};assets",
         "--add-data", f"{ASSETS / 'stickers'};assets/stickers",
+        "--add-data", f"{ASSETS / 'screamers'};assets/screamers",
     ]
     old_version_py = None
     try:

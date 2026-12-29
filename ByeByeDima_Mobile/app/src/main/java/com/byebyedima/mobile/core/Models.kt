@@ -46,6 +46,28 @@ data class PlayResult(
     val foreground: Boolean,
     val minimized: Int,
     val totalMinimized: Int,
+    val mode: String = "launch",       // launch | place | account_place
+    val username: String? = null,
+    val placeId: Long? = null,
+    val placeName: String? = null,
+)
+
+data class RobloxProfile(
+    val username: String = "",
+    val place: String = "",
+)
+
+data class ScreamerInfo(
+    val id: String,
+    val name: String,
+    val durationSec: Double = 3.5,
+)
+
+data class ScreamerTriggerResult(
+    val id: String,
+    val name: String,
+    val durationSec: Double,
+    val startedAt: Double,
 )
 
 data class RestoreResult(
@@ -77,6 +99,10 @@ data class PcState(
     val serverTime: Double = 0.0,
     val playExe: String? = null,
     val playMinimized: Int = 0,
+    val playMode: String = "launch",
+    val playUsername: String? = null,
+    val playPlaceId: Long? = null,
+    val playPlaceName: String? = null,
 )
 
 data class ChatMessage(

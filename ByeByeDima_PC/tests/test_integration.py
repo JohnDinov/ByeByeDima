@@ -664,6 +664,225 @@ def test_chat_stickers_photos_settings_and_media_auth():
         srv.stop()
 
 
+def test_roblox_profile_place_and_account_join_modes():
+    import http.server
+    import threading
+
+    exe = fake_roblox_exe()
+
+    class RobloxApiHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            return
+
+        def _json(self, status: int, payload: dict) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            except Exception:
+                body = {}
+            if self.path == "/v1/usernames/users":
+                name = str((body.get("usernames") or [""])[0]).lower()
+                if name == "tester_777":
+                    self._json(200, {"data": [{"id": 777, "name": "Tester_777", "displayName": "Tester"}]})
+                elif name == "nogames":
+                    self._json(200, {"data": [{"id": 888, "name": "NoGames", "displayName": "NoGames"}]})
+                else:
+                    self._json(200, {"data": []})
+            else:
+                self._json(404, {"error": "not found"})
+
+        def do_GET(self):
+            if self.path.startswith("/v2/users/777/games"):
+                self._json(200, {"data": [
+                    {"id": 500002, "name": "Incomplete", "rootPlace": {}},
+                    {"id": 500001, "name": "My Obby", "rootPlace": {"id": 4483381587}},
+                    {"id": 500003, "name": "Second", "rootPlace": {"id": 4483381588}},
+                ]})
+            elif self.path.startswith("/v2/users/888/games"):
+                self._json(200, {"data": []})
+            else:
+                self._json(404, {"error": "not found"})
+
+    api_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RobloxApiHandler)
+    api_port = api_srv.server_address[1]
+    api_thread = threading.Thread(target=api_srv.serve_forever, name="mock-roblox-api", daemon=True)
+    api_thread.start()
+    base_url = f"http://127.0.0.1:{api_port}"
+    srv = start_server(
+        BYEBYEDIMA_ROBLOX_EXE=str(exe),
+        BYEBYEDIMA_ROBLOX_USERS_API=base_url,
+        BYEBYEDIMA_ROBLOX_GAMES_API=base_url,
+    )
+    target = str(exe.resolve()).lower()
+
+    def find_roblox_pids() -> set[int]:
+        return {p.pid for p in native.list_processes() if p.exe_path and str(Path(p.exe_path).resolve()).lower() == target}
+
+    before = find_roblox_pids()
+    try:
+        token = helpers.auto_pair(srv, "device-roblox-modes")["token"]
+        st, data, _ = srv.request("GET", "/api/v1/play/profile", token=token)
+        assert st == 200 and data["result"] == {"username": "", "place": ""}, data
+        # Validation before any profile is saved.
+        for body, code in [
+            ({"mode": "account_place"}, "username_required"),
+            ({"mode": "account_place", "username": "ab"}, "invalid_username"),
+            ({"mode": "account_place", "username": "UnknownUser"}, "roblox_user_not_found"),
+            ({"mode": "account_place", "username": "NoGames"}, "roblox_no_places"),
+            ({"mode": "place"}, "place_required"),
+            ({"mode": "place", "place": "no place here"}, "place_required"),
+            ({"mode": "place", "place": "123"}, "place_required"),
+            ({"mode": "weird"}, "invalid_request"),
+        ]:
+            st, data, _ = srv.request("POST", "/api/v1/play", body, token=token, timeout=45)
+            assert st >= 400 and data["error"]["code"] == code, (body, st, data)
+
+        # ---- account_place: resolve nickname -> public place -> deep link -----
+        st, data, _ = srv.request(
+            "POST", "/api/v1/play", {"mode": "account_place", "username": "tester_777"},
+            token=token, req_id=str(uuid.uuid4()), timeout=45,
+        )
+        assert st == 200 and data["ok"], data
+        res = data["result"]
+        assert res["playing"] is True and res["mode"] == "account_place", res
+        assert res["username"] == "Tester_777" and res["place_id"] == 4483381587 and res["place_name"] == "My Obby", res
+        assert res["launch_url"] == "roblox://experiences/start?placeId=4483381587", res
+        assert res["foreground"] is True, res
+        pids = find_roblox_pids() - before
+        assert pids, "fake Roblox client was not launched for account place"
+        assert any(w.visible and w.pid in pids for w in native.enum_windows())
+        assert any(k in json.dumps(res).lower() for k in ("account_place",)) and "chrome" not in json.dumps(res).lower()
+        st, data, _ = srv.request("GET", "/api/v1/play/profile", token=token)
+        # account_place remembers the nickname only; its place is resolved from the account each time.
+        assert data["result"] == {"username": "Tester_777", "place": ""}, data
+        srv.request("POST", "/api/v1/play/restore", {}, token=token)
+        for pid in pids:
+            helpers.kill_pid(pid)
+        time.sleep(0.6)
+
+        # ---- direct place URL + saved profile fields ---------------------------
+        before = find_roblox_pids()
+        game_url = "https://www.roblox.com/games/920587237/Adopt-Me"
+        st, data, _ = srv.request(
+            "POST", "/api/v1/play", {"mode": "place", "username": "Tester_777", "place": game_url},
+            token=token, timeout=45,
+        )
+        assert st == 200, data
+        res = data["result"]
+        assert res["mode"] == "place" and res["place_id"] == 920587237 and res["place_name"] is None, res
+        assert res["launch_url"] == "roblox://experiences/start?placeId=920587237", res
+        assert res["username"] == "Tester_777", res
+        pids = find_roblox_pids() - before
+        assert pids, "fake Roblox client was not launched for direct place"
+        st, data, _ = srv.request("GET", "/api/v1/play/profile", token=token)
+        assert data["result"] == {"username": "Tester_777", "place": game_url}, data
+        srv.request("POST", "/api/v1/play/restore", {}, token=token)
+        for pid in pids:
+            helpers.kill_pid(pid)
+        time.sleep(0.6)
+
+        # ---- saved place is reused when the request has no place field ---------
+        before = find_roblox_pids()
+        st, data, _ = srv.request("POST", "/api/v1/play", {"mode": "place"}, token=token, timeout=45)
+        assert st == 200, data
+        res = data["result"]
+        assert res["mode"] == "place" and res["place_id"] == 920587237, res
+        pids = find_roblox_pids() - before
+        assert pids
+        srv.request("POST", "/api/v1/play/restore", {}, token=token)
+        for pid in pids:
+            helpers.kill_pid(pid)
+    finally:
+        for pid in find_roblox_pids() - before:
+            helpers.kill_pid(pid)
+        srv.stop()
+        api_srv.shutdown()
+        api_srv.server_close()
+        kill_by_exe(exe)
+
+
+def test_screamer_api_and_real_fullscreen_overlay_process():
+    import ctypes
+
+    lock_exe = helpers.PC_DIR / "build_out" / "dist" / "System32_cmd_lock.exe"
+    if not lock_exe.exists():
+        pytest.skip("Built System32_cmd_lock.exe is required for the screamer overlay test")
+    srv = start_server(BYEBYEDIMA_LOCK_EXE=str(lock_exe))
+    marker = srv.data_dir / "screamer_active.json"
+    try:
+        token = helpers.auto_pair(srv, "device-screamer-01")["token"]
+        st, data, _ = srv.request("GET", "/api/v1/screamers", token=token)
+        assert st == 200, data
+        items = data["result"]["items"]
+        assert len(items) == 12 and data["result"]["active"] is False
+        assert {"red_eyes", "grin", "skull", "ghost", "doll", "clown", "static", "maw", "shadow", "glitch", "banshee", "abyss"} == {i["id"] for i in items}
+        assert all(i["name"] and i["duration_sec"] >= 2.5 for i in items)
+        for bad in ({"id": "nope"}, {"id": "../skull"}, {}):
+            st, data, _ = srv.request("POST", "/api/v1/screamers/trigger", bad, token=token)
+            assert st == 404 and data["error"]["code"] == "screamer_not_found", (bad, st, data)
+
+        user32 = ctypes.windll.user32
+        vx, vy = int(user32.GetSystemMetrics(76)), int(user32.GetSystemMetrics(77))
+        vw, vh = int(user32.GetSystemMetrics(78)), int(user32.GetSystemMetrics(79))
+
+        st, data, _ = srv.request("POST", "/api/v1/screamers/trigger", {"id": "skull"}, token=token)
+        assert st == 200 and data["ok"], data
+        res = data["result"]
+        assert res["id"] == "skull" and res["name"] == "Череп" and res["duration_sec"] == 3.2, res
+        assert res["fullscreen"] is True and res["volume_max"] is True and isinstance(res["pid"], int), res
+        st, info, _ = srv.request("GET", "/api/v1/info", token=token)
+        assert st == 200 and info["result"]["screamer_active"] is True, info
+
+        # Test-mode child runs ~1.5 s (no audio/volume side effects) but opens a real fullscreen window.
+        marker_data = helpers.wait_until(
+            lambda: json.loads(marker.read_text(encoding="utf-8")) if marker.exists() else None,
+            timeout=12, message="screamer marker file",
+        )
+        assert marker_data["id"] == "skull" and marker_data["test_mode"] is True, marker_data
+        child_pid = int(marker_data["pid"])
+        win = helpers.wait_until(
+            lambda: next(
+                (w for w in native.windows_for_pid(child_pid) if w.visible and (w.ex_style & 0x8)),
+                None,
+            ),
+            timeout=8, message="screamer topmost fullscreen window",
+        )
+        assert win.rect == (vx, vy, vw, vh), (win.rect, (vx, vy, vw, vh), (vx, vy, vw, vh))
+        assert win.ex_style & 0x8, "screamer window must be topmost"
+        helpers.wait_until(lambda: not marker.exists(), timeout=8, message="screamer marker removed")
+        assert not [w for w in native.windows_for_pid(child_pid) if w.visible]
+
+        def inactive():
+            st2, inf2, _ = srv.request("GET", "/api/v1/info", token=token)
+            return st2 == 200 and inf2["result"]["screamer_active"] is False
+
+        helpers.wait_until(inactive, timeout=8, message="screamer service reports inactive")
+
+        # A second, different variant can be launched afterwards.
+        st, data, _ = srv.request("POST", "/api/v1/screamers/trigger", {"id": "banshee"}, token=token)
+        assert st == 200 and data["result"]["id"] == "banshee" and data["result"]["name"] == "Банши", data
+        marker_data2 = helpers.wait_until(
+            lambda: json.loads(marker.read_text(encoding="utf-8")) if marker.exists() else None,
+            timeout=12, message="second screamer marker",
+        )
+        assert marker_data2["id"] == "banshee"
+        helpers.wait_until(lambda: not marker.exists(), timeout=8, message="second screamer finished")
+    finally:
+        srv.stop()
+        try:
+            marker.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
 # ---------------------------------------------------------------------------
 # Update API without configured repo + misc protocol
 # ---------------------------------------------------------------------------
