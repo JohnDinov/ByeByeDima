@@ -152,7 +152,7 @@ $exe = "$env:LOCALAPPDATA\Programs\System32_cmd\System32_cmd.exe"
 
 **Публикация:** `publish_to_github.bat` (или `tools/publish_github.py`) — пересобирает ПК (`3 exe + zip + установщик`) и Android release APK с вшитым реальным репозиторием, коммитит изменения, ставит тег `v<версия>`, пушит `main` и тег, подписывает `RELEASE.json` и создаёт/обновляет релизы `pc-v<версия>` и `mobile-v<версия>` (zip + установщик + `RELEASE.json`; APK + `RELEASE.json`). Токен берётся из `GITHUB_TOKEN`, `gh auth`, `github-token.txt` / `github-read-token.txt` (gitignored) или скрытого ввода; повторный запуск идемпотентен.
 
-Статус: репозиторий **публичный** — `https://github.com/JohnDinov/ByeByeDima`; релизы `2.0.0` и `2.1.0` опубликованы ранее, релиз `2.2.0` публикуется этим пайплайном (`pc-v2.2.0`, `mobile-v2.2.0`).
+Статус: репозиторий **публичный** — `https://github.com/JohnDinov/ByeByeDima`; релизы `2.0.0`, `2.1.0` и `2.2.0` опубликованы (`pc-v2.2.0`, `mobile-v2.2.0`); ассеты и подписанные `RELEASE.json` проверены на совпадение с локальными сборками.
 
 Dev-утилиты (не входят в поставку): `tools/mock_release_server.py`, `tools/e2e_pc_host.py`, `tools/emulator_ctl.py`, `tools/ui_auto.py`, `tools/FakeSteamMock.cs`, `tools/make_release.py`, `tools/gen_update_keys.py`, `tools/make_stickers.py`, `tools/installer_e2e.py`, `tools/build_android_all.ps1`, `tools/github_net.py` (TLS-fallback для `api.github.com`, если системный DNS возвращает недоступный IP).
 
@@ -223,6 +223,7 @@ cd ByeByeDima_PC
 | `redesign22_screamer_phone.png`, `redesign_screamer_pc.png` | Нажатие скримера: «Запущен» на телефоне и полноэкранный скример на ПК (в тестовом режиме) |
 | `redesign22_play_choice.png` | «Играть»: выбор ника/плейса, кнопки «Зайти на плейс аккаунта» и «Зайти в Roblox» |
 | `redesign22_play_account_place.png`, `redesign22_play_result.png` | Результат `account_place`: «Плейс Chaos Canyon #14403», аккаунт @Roblox, свёрнуто 2 окна, «Вернуть окна» |
+| `redesign22_release_update.png` | Финальный опубликованный release APK 2.2.0: экран «Обновления» (ПК 2.2.0, mock-релиз 2.3.0, версия телефона 2.2.0) |
 | `redesign_home_01.png`, `redesign_home_connected.png` | 2.1.0: главный экран, бенто-сетка, живые подписи |
 | `redesign_sleep_setup_*.png` | «Сон»: колёса часы/минуты/секунды, 24-часовой циферблат плана, PIN, кнопка запуска |
 | `redesign_lock_active_phone.png`, `redesign_lock_pc.png` | Реальная блокировка: круговой таймер на телефоне, «ночной» экран блокировки на ПК (8:06:52), снятие с телефона |
